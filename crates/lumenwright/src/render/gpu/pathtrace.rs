@@ -2,14 +2,46 @@
 
 use std::time::{Duration, Instant};
 
-use anyhow::Result;
-use wgpu::util::DeviceExt;
+use anyhow::{Context, Result, ensure};
+use bytemuck::{Pod, Zeroable};
+use lumenwright_kernel::Params;
 
 use super::GpuBackend;
 use crate::render::HqFrame;
 
 /// Target wall time per submission; long dispatches can trip OS GPU watchdogs.
 const TARGET_DISPATCH: Duration = Duration::from_millis(150);
+const WORKGROUP_SIZE: u32 = 8;
+const ACCUMULATOR_BYTES: u64 = std::mem::size_of::<[f32; 4]>() as u64;
+
+// Keep the dispatch bounds out of the shared CPU/CUDA frame parameters.
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct DispatchParams {
+    kernel: Params,
+    rows: [u32; 4],
+}
+
+fn band_height(width: u32, height: u32, limits: &wgpu::Limits) -> Result<u32> {
+    let max_groups = limits.max_compute_workgroups_per_dimension;
+    ensure!(
+        width.div_ceil(WORKGROUP_SIZE) <= max_groups,
+        "image width {width} exceeds this GPU's compute dispatch limit"
+    );
+    let bytes_per_row = u64::from(width) * ACCUMULATOR_BYTES;
+    let buffer_limit = limits
+        .max_buffer_size
+        .min(limits.max_storage_buffer_binding_size);
+    let max_rows = (buffer_limit / bytes_per_row)
+        .min(u64::from(max_groups) * u64::from(WORKGROUP_SIZE))
+        .min(u64::from(height)) as u32;
+    ensure!(
+        max_rows > 0,
+        "one image row exceeds this GPU's accumulation buffer limit"
+    );
+    // Balance the bands so a frame just over the limit does not allocate an almost-full buffer.
+    Ok(height.div_ceil(height.div_ceil(max_rows)))
+}
 
 pub fn render(
     gpu: &GpuBackend,
@@ -20,6 +52,11 @@ pub fn render(
     let s = f.scene;
     let (w, h) = (f.params.frame[0], f.params.frame[1]);
     let spp = f.spp.max(1);
+    let rows_per_band = band_height(w, h, &device.limits())?;
+    let row_bytes = u64::from(w) * ACCUMULATOR_BYTES;
+    let mut hdr = Vec::new();
+    hdr.try_reserve_exact(usize::try_from(u64::from(w) * u64::from(h))?)
+        .with_context(|| format!("allocating radiance for {w}x{h}"))?;
 
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("pathtrace.wgsl"),
@@ -27,7 +64,7 @@ pub fn render(
     });
     let ubuf = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("params"),
-        size: std::mem::size_of::<lumenwright_kernel::Params>() as u64,
+        size: std::mem::size_of::<DispatchParams>() as u64,
         usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         mapped_at_creation: false,
     });
@@ -38,11 +75,13 @@ pub fn render(
     let emitters = gpu.storage_buffer("emitters", bytemuck::cast_slice(&s.emitters))?;
     let emitter_grid = gpu.storage_buffer("emitter grid", bytemuck::cast_slice(&s.emitter_grid))?;
     let sky = gpu.storage_buffer("sky cache", bytemuck::cast_slice(&f.sky))?;
-    let accum_size = (w as u64) * (h as u64) * 16;
-    let accum = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+    let accum = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("accum"),
-        contents: &vec![0u8; accum_size as usize],
-        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+        size: row_bytes * u64::from(rows_per_band),
+        usage: wgpu::BufferUsages::STORAGE
+            | wgpu::BufferUsages::COPY_SRC
+            | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
     });
 
     let storage = |binding: u32, read_only: bool| wgpu::BindGroupLayoutEntry {
@@ -134,52 +173,92 @@ pub fn render(
         cache: None,
     });
 
-    // Progressive accumulation; the batch size adapts to keep each submission short.
-    let mut done = 0u32;
     let mut batch = 1u32;
+    let mut reported = 0u32;
     let t0 = Instant::now();
-    while done < spp {
-        let n = batch.min(spp - done);
-        let mut p = f.params;
-        p.frame[2] = done;
-        p.misc_u[1] = n;
-        gpu.queue.write_buffer(&ubuf, 0, bytemuck::bytes_of(&p));
-        let mut enc = device.create_command_encoder(&Default::default());
-        {
-            let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                label: Some("pt"),
-                timestamp_writes: None,
-            });
-            pass.set_pipeline(&pipeline);
-            pass.set_bind_group(0, &bind_group, &[]);
-            pass.dispatch_workgroups(w.div_ceil(8), h.div_ceil(8), 1);
+    for first_row in (0..h).step_by(rows_per_band as usize) {
+        let rows = rows_per_band.min(h - first_row);
+        let bytes = row_bytes * u64::from(rows);
+        let mut params = DispatchParams {
+            kernel: f.params,
+            rows: [first_row, rows, 0, 0],
+        };
+        let mut done = 0u32;
+        // Progressive accumulation within a band, with adaptive submission sizes.
+        while done < spp {
+            let n = batch.min(spp - done);
+            params.kernel.frame[2] = done;
+            params.kernel.misc_u[1] = n;
+            gpu.queue
+                .write_buffer(&ubuf, 0, bytemuck::bytes_of(&params));
+            let mut enc = device.create_command_encoder(&Default::default());
+            if done == 0 {
+                enc.clear_buffer(&accum, 0, Some(bytes));
+            }
+            {
+                let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                    label: Some("pt"),
+                    timestamp_writes: None,
+                });
+                pass.set_pipeline(&pipeline);
+                pass.set_bind_group(0, &bind_group, &[]);
+                pass.dispatch_workgroups(
+                    w.div_ceil(WORKGROUP_SIZE),
+                    rows.div_ceil(WORKGROUP_SIZE),
+                    1,
+                );
+            }
+            let start = Instant::now();
+            gpu.queue.submit([enc.finish()]);
+            device
+                .poll(wgpu::PollType::wait_indefinitely())
+                .map_err(|e| anyhow::anyhow!("GPU poll failed: {e}"))?;
+            let took = start.elapsed();
+            done += n;
+            let row_samples =
+                u64::from(first_row) * u64::from(spp) + u64::from(rows) * u64::from(done);
+            let complete = (row_samples / u64::from(h)) as u32;
+            if complete > reported {
+                progress(complete, spp);
+                reported = complete;
+            }
+            if took < TARGET_DISPATCH / 2 {
+                batch = (batch * 2).min(64);
+            } else if took > TARGET_DISPATCH * 2 && batch > 1 {
+                batch /= 2;
+            }
         }
-        let start = Instant::now();
-        gpu.queue.submit([enc.finish()]);
-        device
-            .poll(wgpu::PollType::wait_indefinitely())
-            .map_err(|e| anyhow::anyhow!("GPU poll failed: {e}"))?;
-        let took = start.elapsed();
-        done += n;
-        progress(done, spp);
-        if took < TARGET_DISPATCH / 2 {
-            batch = (batch * 2).min(64);
-        } else if took > TARGET_DISPATCH * 2 && batch > 1 {
-            batch /= 2;
-        }
+        let data = gpu.read_buffer(&accum, bytes)?;
+        let band: &[[f32; 4]] = bytemuck::cast_slice(&data);
+        hdr.extend(band.iter().map(|a| {
+            let n = a[3].max(1.0);
+            [a[0] / n, a[1] / n, a[2] / n]
+        }));
     }
     log::info!(
         "gpu path tracing: {spp} spp at {w}x{h} in {:.2?}",
         t0.elapsed()
     );
 
-    let bytes = gpu.read_buffer(&accum, accum_size)?;
-    let acc: &[[f32; 4]] = bytemuck::cast_slice(&bytes);
-    Ok(acc
-        .iter()
-        .map(|a| {
-            let n = a[3].max(1.0);
-            [a[0] / n, a[1] / n, a[2] / n]
-        })
-        .collect())
+    Ok(hdr)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn splits_an_image_larger_than_a_gpu_buffer() {
+        let limits = wgpu::Limits {
+            max_buffer_size: u64::from(u32::MAX),
+            max_storage_buffer_binding_size: u64::from(u32::MAX) - 3,
+            ..Default::default()
+        };
+        let width = 16_384;
+        let height = width;
+        let rows = band_height(width, height, &limits).unwrap();
+        assert!(rows < height);
+        assert!(u64::from(rows) * u64::from(width) * ACCUMULATOR_BYTES <= limits.max_buffer_size);
+        assert_eq!(band_height(640, 480, &limits).unwrap(), 480);
+    }
 }
