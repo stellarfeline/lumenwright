@@ -29,6 +29,7 @@ struct Params {
     sun_sprite: vec4<f32>,
     sky_map: vec4<f32>,
     water_plane: vec4<f32>,
+    rows: vec4<u32>, // First image row and number of rows in this dispatch.
 }
 
 // Quads are read as raw words: the w lanes of p0/eu carry bit-cast integers
@@ -809,14 +810,13 @@ fn render_sample(px: u32, py: u32, sample: u32) -> vec3<f32> {
 @compute @workgroup_size(8, 8, 1)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let width = P.frame.x;
-    let height = P.frame.y;
-    if (gid.x >= width || gid.y >= height) {
+    if (gid.x >= width || gid.y >= P.rows.y) {
         return;
     }
     let idx = gid.y * width + gid.x;
     var acc = accum[idx];
     for (var s = 0u; s < P.misc_u.y; s++) {
-        let c = render_sample(gid.x, gid.y, P.frame.z + s);
+        let c = render_sample(gid.x, P.rows.x + gid.y, P.frame.z + s);
         if (all(abs(c) < vec3<f32>(1e30))) {
             acc += vec4<f32>(c, 1.0);
         } else {
