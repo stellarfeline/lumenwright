@@ -57,6 +57,9 @@ See [docs/SCOPE.md §3](SCOPE.md). The main gaps:
   probability, so a surface among many emitters gets the average of their light rather
   than the sum, and an emitter farther than 10 to 19 blocks along an axis (by where the grid
   cells fall) is never sampled; it lights a surface only through bounced paths that meet it.
+  The lens sees an emitter at the strength of the light it emits, which burns its texture
+  out at night and shows a dim block such as glow lichen white; `HqOptions.emitter_face`
+  states how bright it looks instead, and is off by default.
 * Not yet ported from Chunky: biome blending, candle and campfire flame particles, its
   fancier translucency, water shading, metals and its Nishita sky
   ([docs/research/chunky-parity.md](research/chunky-parity.md)).

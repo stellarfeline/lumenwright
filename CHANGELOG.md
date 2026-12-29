@@ -19,6 +19,8 @@ All notable changes to Lumenwright are recorded here. The format follows
   included.
 - `HqOptions.clouds` and `HqOptions.fog`: the client's fancy clouds and its environmental fog
   in HQ mode, off by default (docs/limitations.md states where they differ from the client).
+- `HqOptions.emitter_face`: how bright the lens sees an emitter, apart from the light it
+  casts. Off by default.
 - `ItemStack.in_use`: `using_item`, `use_duration` and `crossbow/pull` in item definitions.
 
 ### Fixed

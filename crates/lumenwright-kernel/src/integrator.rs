@@ -662,7 +662,16 @@ pub fn render_sample(scene: &SceneView, px: u32, py: u32, sample: u32) -> V3 {
         let emits = emittance > 0.0
             && (p.emitter[1] == 0 || strategy == EMITTER_SAMPLING_NONE || bounces == 0);
         if emits {
-            radiance = radiance + beta.mul(albedo.mul(albedo)) * emittance;
+            // Lumenwright's own, when asked for (`misc_f.w`): the lens sees an emitter as
+            // its texture at a stated brightness, which keeps the texture's drawing where
+            // the emitted light would burn it out. The light it casts is the same.
+            let face = p.misc_f[3];
+            radiance = radiance
+                + if face > 0.0 && bounces == 0 {
+                    beta.mul(albedo) * (q.emittance() * face)
+                } else {
+                    beta.mul(albedo.mul(albedo)) * emittance
+                };
         }
         bounces += 1;
 

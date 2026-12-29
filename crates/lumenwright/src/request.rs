@@ -190,6 +190,11 @@ pub struct HqOptions {
     /// plateau, elsewhere each look's own, mixed by the day weight: Chunky's
     /// [`DEFAULT_EMITTER_INTENSITY`] and, under the game's sky, [`GAME_EMITTER_INTENSITY`].
     pub emitter_intensity: Option<f32>,
+    /// How bright an emitter looks where the lens sees it, itself or through water and
+    /// glass: its texture times its block's emittance times this, in place of the light it
+    /// emits, which burns a lantern's glass out in a night's exposure. The light it casts is
+    /// the same. `None` shows the emitted light, as Chunky does.
+    pub emitter_face: Option<f32>,
     /// How emitters are sampled at a diffuse surface (Chunky's emitter sampling
     /// strategy).
     pub emitter_sampling: EmitterSampling,
@@ -231,6 +236,7 @@ impl Default for HqOptions {
             max_bounces: 4,
             seed: 0,
             emitter_intensity: None,
+            emitter_face: None,
             emitter_sampling: EmitterSampling::One,
             prevent_normal_emitter: false,
             exposure: 1.0,
@@ -1272,7 +1278,8 @@ pub fn hq_params(
             emitter_intensity,
             1e-3,
             sky::SKY_CACHE_RESOLUTION as f32,
-            0.0,
+            // 0 is the kernel's word for "not stated".
+            o.emitter_face.map_or(0.0, |f| f.max(1e-6)),
         ],
         grid_dims: [
             hq.dims[0],

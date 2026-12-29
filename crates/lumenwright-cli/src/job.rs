@@ -302,6 +302,7 @@ pub fn run(a: &RenderArgs) -> Result<RenderReport> {
             max_bounces: a.max_bounces,
             seed: a.seed,
             emitter_intensity: a.emitter_intensity,
+            emitter_face: None,
             emitter_sampling: a.emitter_sampling.into(),
             prevent_normal_emitter: a.prevent_normal_emitter,
             exposure: a.exposure,

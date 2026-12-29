@@ -772,7 +772,11 @@ fn render_sample(px: u32, py: u32, sample: u32) -> vec3<f32> {
         let emits = emittance > 0.0
             && (P.emitter.y == 0u || strategy == EMITTER_SAMPLING_NONE || bounces == 0u);
         if (emits) {
-            radiance += beta * (albedo * albedo) * emittance;
+            if (P.misc_f.w > 0.0 && bounces == 0u) {
+                radiance += beta * albedo * (q_emittance(q) * P.misc_f.w);
+            } else {
+                radiance += beta * (albedo * albedo) * emittance;
+            }
         }
         bounces += 1u;
 

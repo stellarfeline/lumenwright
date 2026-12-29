@@ -718,3 +718,62 @@ fn clouds_are_drawn_when_asked_for() {
         assert!(changed(&clouded, &draw(time, Some(400.0))) > 0, "{time}");
     }
 }
+
+/// A jack o'lantern's face burns out at night as Chunky shows it, and keeps its drawing when
+/// the caller states how bright it looks, the same on the CPU and on a GPU.
+#[test]
+fn a_stated_look_keeps_an_emitter_from_burning_out() {
+    let jar = require_jar!();
+    let dir = tmp("emitter-face");
+    let mut w = fixture::FixtureWorld::new();
+    let block = |name: &str, props: &[(&str, &str)]| lumenwright::world::BlockState {
+        name: format!("minecraft:{name}"),
+        properties: props
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect(),
+    };
+    for x in -8..=8 {
+        for z in -8..=8 {
+            w.set(x, 63, z, block("stone", &[]));
+        }
+    }
+    w.set(0, 64, 0, block("jack_o_lantern", &[("facing", "south")]));
+    let world = dir.join("world");
+    w.write(&world).unwrap();
+    let draw = |face: Option<f32>, backend: BackendKind| {
+        let mut req = stage_request(&world, &jar, Mode::Hq);
+        req.camera.pos = DVec3::new(0.5, 64.5, 3.0);
+        req.camera.pitch = 0.0;
+        req.backend = backend;
+        req.hq.spp = 32;
+        req.hq.emitter_face = face;
+        req.sky = Sky::Vanilla {
+            time: Some(18000),
+            sun_dir: None,
+            hq: HqSkyModel::default(),
+        };
+        lumenwright::render(&req).unwrap()
+    };
+    // The middle of the block, and the floor in front of it.
+    let lit = |f: &lumenwright::Rendered| mean(f, 86..106, 44..64);
+    let floor = |f: &lumenwright::Rendered| mean(f, 60..132, 95..108);
+    let burnt = draw(None, BackendKind::Cpu);
+    let kept = draw(Some(1.0), BackendKind::Cpu);
+    let (b, k) = (lit(&burnt), lit(&kept));
+    assert!(b[1] > k[1] + 20.0, "{b:?} {k:?}");
+    assert!(lit(&kept)[0] > 40.0, "{:?}", lit(&kept));
+    assert_eq!(
+        floor(&burnt),
+        floor(&kept),
+        "the light it casts is the same"
+    );
+    if lumenwright::render::create_backend(BackendKind::Gpu).is_err() {
+        eprintln!("skipping the GPU half: no GPU adapter");
+        return;
+    }
+    let gpu = draw(Some(1.0), BackendKind::Gpu);
+    for (a, b) in lit(&kept).iter().zip(lit(&gpu)) {
+        assert!((a - b).abs() < 2.0, "{:?} {:?}", lit(&kept), lit(&gpu));
+    }
+}
