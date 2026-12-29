@@ -56,6 +56,16 @@ Code, algorithms and constants Lumenwright takes from other works, with their li
   SIGGRAPH 1999. Chunky's `PreethamSky` implements it; Lumenwright ports Chunky's
   implementation, so the coefficients are the paper's as Chunky carries them.
 
+## Minecraft: Java Edition
+
+* The 1.21.11 client, by Mojang AB, a proprietary program. Its behaviour was read so that a
+  frame shows what the client shows: the shapes and proportions of its models, the angles of
+  its poses, and the constants of its lightmap, sky, fog, clouds and particles. The code
+  comments name the client's class or method beside the number.
+* No file of the client is in this repository or in a published crate. Textures, block models
+  and data are read at run time from the client jar the user has
+  ([docs/textures.md](docs/textures.md)).
+
 ## Numerical approximations
 
 * `acos` and `atan2` in the kernel: M. Abramowitz and I. A. Stegun, *Handbook of
