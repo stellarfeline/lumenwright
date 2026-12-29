@@ -90,6 +90,7 @@ fn request<'a>(world: &'a Path, jar: &'a Path, mode: Mode) -> Request<'a> {
     let cam = camera();
     Request {
         stage: Default::default(),
+        sky_biome: None,
         world: WorldSource::Dir {
             path: world,
             dimension: Dimension::Overworld,
@@ -624,4 +625,96 @@ fn a_displayed_lantern_lights_the_floor_at_night() {
     };
     let (lit, dark) = (floor("lantern"), floor("stone"));
     assert!(lit > dark * 2.0, "lantern {lit}, stone {dark}");
+}
+
+/// The mean colour of a rectangle of a frame, 0..255.
+fn mean(f: &lumenwright::Rendered, x: std::ops::Range<u32>, y: std::ops::Range<u32>) -> [f32; 3] {
+    let mut sum = [0.0; 3];
+    let n = (x.len() * y.len()) as f32;
+    for j in y {
+        for i in x.clone() {
+            let p = ((j * f.width + i) * 4) as usize;
+            for (s, v) in sum.iter_mut().zip(&f.rgba[p..p + 3]) {
+                *s += *v as f32 / n;
+            }
+        }
+    }
+    sum
+}
+
+/// A frame's sky and fog are those of the biome the request names: here a data pack's red
+/// sky, with fog that ends at eight blocks.
+#[test]
+fn a_named_biome_gives_the_frame_its_sky_and_its_fog() {
+    let jar = require_jar!();
+    let dir = tmp("sky-biome");
+    let world = stage_floor(&dir);
+    let biome = dir.join("pack/data/demo/worldgen/biome");
+    std::fs::create_dir_all(&biome).unwrap();
+    std::fs::write(
+        biome.join("red.json"),
+        r##"{"attributes": {"minecraft:visual/sky_color": "#ff0000",
+            "minecraft:visual/fog_color": "#ff0000",
+            "minecraft:visual/fog_start_distance": 0.0,
+            "minecraft:visual/fog_end_distance": 8.0}}"##,
+    )
+    .unwrap();
+    let packs = [dir.join("pack")];
+    let draw = |biome: Option<&str>, fog: bool| {
+        let mut req = stage_request(&world, &jar, Mode::Hq);
+        req.resource_packs = &packs;
+        req.sky_biome = biome;
+        req.hq.fog = fog;
+        req.sky = Sky::Vanilla {
+            time: Some(6000),
+            sun_dir: None,
+            hq: HqSkyModel::GAME,
+        };
+        lumenwright::render(&req).unwrap()
+    };
+    let (own, red) = (draw(None, false), draw(Some("demo:red"), false));
+    let fogged = draw(Some("demo:red"), true);
+    let (w, h) = (own.width, own.height);
+    let sky = |f| mean(f, 0..w, 0..h / 12);
+    // The floor in front of the camera's feet is nearer than the fog's end, and the far
+    // floor, just under the horizon, is beyond it.
+    let far = |f| mean(f, 0..w / 8, h * 9 / 20..h / 2);
+    assert!(sky(&own)[2] > sky(&own)[0], "a blue sky: {:?}", sky(&own));
+    assert!(sky(&red)[0] > sky(&red)[2] + 60.0, "{:?}", sky(&red));
+    let (clear, lost) = (far(&red), far(&fogged));
+    assert!(clear[1] > lost[1] + 20.0, "{clear:?} {lost:?}");
+    assert!(lost[0] > lost[1] + 60.0, "the fog is red: {lost:?}");
+    assert_eq!(sky(&red), sky(&fogged), "the sky is not fogged");
+}
+
+/// Clouds change the sky alone, by day and at night, and they drift.
+#[test]
+fn clouds_are_drawn_when_asked_for() {
+    let jar = require_jar!();
+    let dir = tmp("clouds");
+    let world = stage_floor(&dir);
+    let draw = |time: i64, clouds: Option<f64>| {
+        let mut req = stage_request(&world, &jar, Mode::Hq);
+        req.camera.pitch = -20.0;
+        req.hq.clouds = clouds;
+        req.sky = Sky::Vanilla {
+            time: Some(time),
+            sun_dir: None,
+            hq: HqSkyModel::default(),
+        };
+        lumenwright::render(&req).unwrap()
+    };
+    let changed = |a: &lumenwright::Rendered, b: &lumenwright::Rendered| {
+        a.rgba
+            .chunks(4)
+            .zip(b.rgba.chunks(4))
+            .filter(|(p, q)| p.iter().zip(*q).any(|(x, y)| x.abs_diff(*y) > 8))
+            .count()
+    };
+    for time in [6000, 18000] {
+        let (clear, clouded) = (draw(time, None), draw(time, Some(0.0)));
+        let share = changed(&clear, &clouded) as f32 / (clear.width * clear.height) as f32;
+        assert!((0.05..0.95).contains(&share), "{time}: {share}");
+        assert!(changed(&clouded, &draw(time, Some(400.0))) > 0, "{time}");
+    }
 }

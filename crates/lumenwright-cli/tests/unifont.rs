@@ -119,6 +119,7 @@ fn request<'a>(
 ) -> Request<'a> {
     Request {
         stage: Default::default(),
+        sky_biome: None,
         world: WorldSource::Dir {
             path: world,
             dimension: Dimension::Overworld,

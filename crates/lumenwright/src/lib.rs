@@ -69,6 +69,7 @@
 //!     quick: QuickOptions::default(),
 //!     hq: HqOptions::default(),
 //!     sky: Sky::default(),
+//!     sky_biome: None,
 //! })?;
 //! assert_eq!(frame.rgba.len(), 1280 * 720 * 4); // RGBA8, top row first
 //! # Ok(())

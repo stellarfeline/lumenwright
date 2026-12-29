@@ -4,6 +4,7 @@
 //! HQ mode consumes a [`HqScene`] (path traced). Shading formulas are kept
 //! identical between the Rust and WGSL implementations so backends agree.
 
+pub mod air;
 pub mod cpu;
 #[cfg(feature = "cuda")]
 pub mod cuda;
@@ -86,6 +87,23 @@ pub struct HqFrame<'a> {
     pub spp: u32,
     /// The sky cache for `params` ([`crate::render::sky::sky_cache`]).
     pub sky: Vec<f32>,
+}
+
+impl HqFrame<'_> {
+    /// The frame as the kernel reads it on the CPU.
+    pub fn view(&self) -> lumenwright_kernel::SceneView<'_> {
+        let s = self.scene;
+        lumenwright_kernel::SceneView {
+            params: &self.params,
+            grid: &s.grid,
+            models: &s.models,
+            quads: &s.quads,
+            atlas: &s.atlas,
+            emitters: &s.emitters,
+            emitter_grid: &s.emitter_grid,
+            sky: &self.sky,
+        }
+    }
 }
 
 /// A rendering backend. Open one with [`open_backend`] or [`create_backend`].

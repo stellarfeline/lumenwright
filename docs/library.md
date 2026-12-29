@@ -71,6 +71,7 @@ let frame = lumenwright::render(&Request {
     quick: QuickOptions::default(),
     hq: HqOptions::default(),
     sky: Sky::default(),
+    sky_biome: None,
 })?;
 // frame.rgba: RGBA8, top row first. frame.backend, frame.backend_fallback,
 // frame.timings, frame.entity_stats, frame.block_entity_stats: what was drawn and how.

@@ -15,6 +15,10 @@ All notable changes to Lumenwright are recorded here. The format follows
   out of it. `Entity::from_nbt` makes a body from a compound;
   `EntityModels::part_names` lists a kind's parts.
 - Beds, the trident in a hand, and the drowned's outer layer.
+- `Request.sky_biome`: a frame takes the sky, light and fog of a stated biome, a data pack's
+  included.
+- `HqOptions.clouds` and `HqOptions.fog`: the client's fancy clouds and its environmental fog
+  in HQ mode, off by default (docs/limitations.md states where they differ from the client).
 - `ItemStack.in_use`: `using_item`, `use_duration` and `crossbow/pull` in item definitions.
 
 ### Fixed
@@ -30,7 +34,7 @@ All notable changes to Lumenwright are recorded here. The format follows
 
 ### Changed
 
-- `Entity` has a `posture` field, `Request` a `stage` field and `ItemStack` an `in_use` field:
+- `Entity` has a `posture` field, `Request` a `stage` and a `sky_biome` field and `ItemStack` an `in_use` field:
   a program that builds one names it, or `Default::default()`.
 
 ## [0.4.1] - 2026-11-13

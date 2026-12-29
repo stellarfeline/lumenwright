@@ -18,7 +18,7 @@ use lumenwright_kernel::scene::{
 use crate::assets;
 use crate::render::post::{self, Tonemap};
 use crate::render::sky::{self, HqSky, QuickSky};
-use crate::render::{self, BackendKind, CameraRays, HqFrame, Mode, QuickFrame};
+use crate::render::{self, BackendKind, CameraRays, HqFrame, Mode, QuickFrame, air};
 use crate::scene::block_entities::{self, BlockEntityStats};
 use crate::scene::camera::Camera;
 use crate::scene::entities::EntityStats;
@@ -207,6 +207,12 @@ pub struct HqOptions {
     /// below the sea level (see [`water_plane_height`]). A far frame over an ocean then
     /// shows the sea to the horizon. `None` draws none.
     pub water_plane: Option<f64>,
+    /// The client's fancy clouds, this many ticks into the game's time (they drift with
+    /// it), seen by the lens alone. `None` draws none.
+    pub clouds: Option<f64>,
+    /// Lays the client's environmental fog over what the lens sees
+    /// ([`crate::render::air::lay_fog`]). The render distance's own fog is not laid.
+    pub fog: bool,
 }
 
 /// The height of the water plane for a sea level: the surface of a source block in the
@@ -230,6 +236,8 @@ impl Default for HqOptions {
             exposure: 1.0,
             tonemap: None,
             water_plane: None,
+            clouds: None,
+            fog: false,
         }
     }
 }
@@ -452,6 +460,10 @@ pub struct Request<'a> {
     pub hq: HqOptions,
     /// The sky and daylight.
     pub sky: Sky,
+    /// The biome whose environment attributes the frame's sky, light and fog take, in place
+    /// of the one the camera stands in. It is read from the jar and the resource packs, a
+    /// data pack given as one of them included.
+    pub sky_biome: Option<&'a str>,
 }
 
 /// A drawn frame.
@@ -675,12 +687,15 @@ pub fn render(req: &Request) -> Result<Rendered> {
     };
     // The environment attributes at the camera: the sky's colours and the sun's,
     // moon's and stars' angles for the day time.
-    let biome = scene.registry.biomes[scene.volume.biome(
-        cam.pos.x.floor() as i32,
-        cam.pos.y.floor() as i32,
-        cam.pos.z.floor() as i32,
-    ) as usize]
-        .clone();
+    let biome = match req.sky_biome {
+        Some(b) => assets::source::norm_loc(b),
+        None => scene.registry.biomes[scene.volume.biome(
+            cam.pos.x.floor() as i32,
+            cam.pos.y.floor() as i32,
+            cam.pos.z.floor() as i32,
+        ) as usize]
+            .clone(),
+    };
     let dimension = match world.dimension {
         Dimension::Overworld => "minecraft:overworld",
         Dimension::Nether => "minecraft:the_nether",
@@ -831,6 +846,36 @@ pub fn render(req: &Request) -> Result<Rendered> {
                 let y = water_plane_height(level) - scene.origin[1] as f64;
                 params.water_plane = [y as f32, 1.0, 0.0, 0.0];
             }
+            let clouds = match (req.hq.clouds, env.as_ref()) {
+                (Some(ticks), Some(e)) => air::Clouds::new(&store, e, cam.pos, ticks),
+                _ => None,
+            };
+            let lens_size = match clouds {
+                Some(_) => air::CLOUD_LENS_MAP,
+                None => sky::LENS_MAP,
+            };
+            // Chunky's sky, as the kernel reads it through its cache.
+            let chunky_params = params;
+            let cache = sky::sky_cache(&chunky_params);
+            let chunky_view = lumenwright_kernel::SceneView {
+                params: &chunky_params,
+                grid: &[],
+                models: &[],
+                quads: &[],
+                atlas: &[],
+                emitters: &[],
+                emitter_grid: &[],
+                sky: &cache,
+            };
+            let chunky = |d: Vec3| {
+                let c = lumenwright_kernel::integrator::sky_radiance(
+                    &chunky_view,
+                    lumenwright_kernel::math::v3(d.x, d.y, d.z),
+                );
+                Vec3::new(c.x, c.y, c.z)
+            };
+            // The game's sky with nothing drawn in it, for the fog's colour.
+            let mut plain_sky: Option<QuickSky> = None;
             let sky_buffer = if weight >= 1.0 {
                 let d = chunky_sky.sun_dir;
                 log::info!(
@@ -843,7 +888,26 @@ pub fn render(req: &Request) -> Result<Rendered> {
                     d.y.clamp(-1.0, 1.0).asin(),
                     d.z.atan2(d.x)
                 );
-                sky::sky_cache(&params)
+                if let Some(c) = &clouds {
+                    // The same sky in the maps the clouds are drawn into.
+                    let [lw, lh] = lens_size;
+                    let [gw, gh] = sky::LIGHT_MAP;
+                    let mut maps = sky::GameSkyMaps {
+                        buffer: vec![0.0; ((lw * lh + gw * gh) * 3) as usize],
+                        sizes: [lw as f32, lh as f32, gw as f32, gh as f32],
+                        light: Vec3::ZERO,
+                        mean: Vec3::ZERO,
+                        scale: 1.0,
+                        veil: Vec3::ZERO,
+                    };
+                    sky::blend_chunky_sky(&mut maps, 1.0, chunky);
+                    c.draw(&mut maps.buffer[..(lw * lh * 3) as usize], lw, lh);
+                    params.sky_map = maps.sizes;
+                    params.misc_f[2] = 0.0;
+                    maps.buffer
+                } else {
+                    cache.clone()
+                }
             } else {
                 let e = env.as_ref().expect("checked above");
                 let rect = |loc: &str| {
@@ -875,9 +939,11 @@ pub fn render(req: &Request) -> Result<Rendered> {
                     star_brightness: 0.0,
                     ..desc
                 };
-                let mut maps = sky::game_sky_maps(
+                let plain = QuickSky::new(&rays, req.width, req.height, &bare);
+                let mut maps = sky::game_sky_maps_at(
+                    lens_size,
                     &QuickSky::new(&rays, req.width, req.height, &desc),
-                    &QuickSky::new(&rays, req.width, req.height, &bare),
+                    &plain,
                     e.sky_light_factor,
                     rgb(e.sky_light_color),
                     &scene.atlas.pixels,
@@ -910,27 +976,11 @@ pub fn render(req: &Request) -> Result<Rendered> {
                         None => "not drawn".to_string(),
                     }
                 );
+                plain_sky = Some(plain);
                 if weight > 0.0 {
-                    // Chunky's sky, as the kernel reads it through its cache, weighted into
-                    // both maps; Chunky's sun lights and is drawn at the same weight.
-                    let cache = sky::sky_cache(&params);
-                    let view = lumenwright_kernel::SceneView {
-                        params: &params,
-                        grid: &[],
-                        models: &[],
-                        quads: &[],
-                        atlas: &[],
-                        emitters: &[],
-                        emitter_grid: &[],
-                        sky: &cache,
-                    };
-                    sky::blend_chunky_sky(&mut maps, weight, |d| {
-                        let c = lumenwright_kernel::integrator::sky_radiance(
-                            &view,
-                            lumenwright_kernel::math::v3(d.x, d.y, d.z),
-                        );
-                        Vec3::new(c.x, c.y, c.z)
-                    });
+                    // Chunky's sky, weighted into both maps; Chunky's sun lights and is
+                    // drawn at the same weight.
+                    sky::blend_chunky_sky(&mut maps, weight, chunky);
                     for c in &mut params.sun_color[..3] {
                         *c *= weight;
                     }
@@ -939,6 +989,10 @@ pub fn render(req: &Request) -> Result<Rendered> {
                     params.sun_color = [0.0, 0.0, 0.0, params.sun_color[3]];
                     // The lens's map draws the client's sun; Chunky's is not drawn.
                     params.sun_sprite = [0.0; 4];
+                }
+                if let Some(c) = &clouds {
+                    let [lw, lh] = lens_size;
+                    c.draw(&mut maps.buffer[..(lw * lh * 3) as usize], lw, lh);
                 }
                 params.sky_map = maps.sizes;
                 params.misc_f[2] = 0.0;
@@ -955,8 +1009,21 @@ pub fn render(req: &Request) -> Result<Rendered> {
             let progress = |done: u32, total: u32| {
                 log::debug!("{done}/{total} ({:.1?})", started.elapsed());
             };
-            let hdr = be.render_hq(&frame, &progress)?;
+            let mut hdr = be.render_hq(&frame, &progress)?;
             lap("render", &mut t);
+            if req.hq.fog {
+                let range = env
+                    .as_ref()
+                    .map_or((0.0, 1024.0), |e| (e.fog_start, e.fog_end));
+                air::lay_fog(&mut hdr, &frame.view(), range, |d| {
+                    let game = plain_sky.as_ref().map_or(Vec3::ZERO, |s| {
+                        s.background(d, &scene.atlas.pixels, scene.atlas.width, sky::star_table())
+                            .powf(lumenwright_kernel::math::GAMMA)
+                    });
+                    chunky(d) * weight + game * (1.0 - weight)
+                });
+                lap("fog", &mut t);
+            }
             let px = match req.hq.tonemap {
                 Some(op) => post::tonemap(&hdr, req.hq.exposure, op),
                 // Each look's own curve, mixed in display values by the day weight.
@@ -1304,6 +1371,9 @@ mod tests {
             sky_light_factor: 1.0,
             sky_light_color: 0xFFFF_FFFF,
             skybox: assets::environment::Skybox::Overworld,
+            cloud_color: 0,
+            cloud_height: 192.33,
+            cloud_fog_end: 1024.0,
         };
         let sky = Sky::Vanilla {
             time: Some(6000),

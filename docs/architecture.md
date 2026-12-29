@@ -48,7 +48,10 @@ sunrise and sunset glow, the sun, this night's moon phase and the 1500 stars, wi
 colour and angle read from the jar's environment attributes and day timeline (dimension,
 biome at the camera, time of day). The world fog adds the client's environmental fog to the
 render-distance fog. HQ mode's default sky is this sky, drawn into a map its path tracer
-reads; both modes place the sun at the timeline's `sun_angle`.
+reads; both modes place the sun at the timeline's `sun_angle`. `Request.sky_biome` takes the
+attributes of a stated biome in place of the camera's. `render/air.rs` holds what HQ mode
+shows between the lens and the sky when it is asked to: the client's clouds, drawn into the
+lens's map, and its environmental fog, laid over the traced frame by distance.
 
 Mob geometry lives in Java code in vanilla, not in assets, so it ships as data in
 [`crates/lumenwright/assets/entity_models.json`](../crates/lumenwright/assets/entity_models.json):

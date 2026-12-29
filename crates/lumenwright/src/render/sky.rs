@@ -915,7 +915,30 @@ pub fn game_sky_maps(
     atlas_w: u32,
     stars: &[u32],
 ) -> GameSkyMaps {
-    let [lw, lh] = LENS_MAP;
+    game_sky_maps_at(
+        LENS_MAP,
+        lens,
+        light,
+        sky_light_factor,
+        sky_light_color,
+        atlas,
+        atlas_w,
+        stars,
+    )
+}
+
+/// [`game_sky_maps`] with a lens map of a stated size.
+#[allow(clippy::too_many_arguments)]
+pub fn game_sky_maps_at(
+    [lw, lh]: [u32; 2],
+    lens: &QuickSky,
+    light: &QuickSky,
+    sky_light_factor: f32,
+    sky_light_color: Vec3,
+    atlas: &[u32],
+    atlas_w: u32,
+    stars: &[u32],
+) -> GameSkyMaps {
     let [gw, gh] = LIGHT_MAP;
     let seen = draw_map(lens, lw, lh, atlas, atlas_w, stars);
     let game = draw_map(light, gw, gh, atlas, atlas_w, stars);

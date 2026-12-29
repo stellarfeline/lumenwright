@@ -187,8 +187,8 @@ mean 17.67 (main) and 7.78 (the game's sky), day 42.38 and 12.01.
 
 ## Not expressed
 
-* Clouds, and the weather: Lumenwright's environment sampler applies no rain or thunder
-  layer, so every frame is drawn clear.
+* The weather: Lumenwright's environment sampler applies no rain or thunder layer, so every
+  frame is drawn clear. Clouds are drawn only when `HqOptions.clouds` asks for them.
 * The dark disc the client draws under a camera below the world's horizon height.
 * A face that sees open sky under the horizon (the side of a block over the void) takes light
   from the clear colour there, warm on the sun's side, which the game does not cast: the light

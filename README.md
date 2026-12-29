@@ -114,6 +114,7 @@ let frame = lumenwright::render(&Request {
     quick: QuickOptions::default(),
     hq: HqOptions::default(),
     sky: Sky::default(),
+    sky_biome: None,
 })?;
 // frame.rgba: RGBA8, top row first.
 ```

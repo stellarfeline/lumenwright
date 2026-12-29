@@ -273,6 +273,7 @@ pub fn run(a: &RenderArgs) -> Result<RenderReport> {
     };
     let req = Request {
         stage: Default::default(),
+        sky_biome: None,
         world: WorldSource::Opened(&world),
         chunks: ChunkRect::around(cam.pos, r),
         jar: &jar_path,
@@ -306,6 +307,8 @@ pub fn run(a: &RenderArgs) -> Result<RenderReport> {
             exposure: a.exposure,
             tonemap: a.tonemap.map(Into::into),
             water_plane: a.water_plane,
+            clouds: None,
+            fog: false,
         },
         sky: Sky::Vanilla {
             time: a.time,

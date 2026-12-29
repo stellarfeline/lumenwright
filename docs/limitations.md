@@ -42,8 +42,13 @@ See [docs/SCOPE.md §3](SCOPE.md). The main gaps:
 * HQ mode's sea beyond the loaded chunks is Chunky's water plane, off by default
   (`--water-plane`, [docs/research/sea-horizon.md](research/sea-horizon.md)); without it a
   level frame over an ocean shows the loaded sea's edge below the horizon. HQ mode draws no
-  render-distance fog.
-* Smooth fluid surfaces, clouds, weather and biome blending are not implemented. In quick
+  render-distance fog. The environmental fog it lays when `HqOptions.fog` asks for it fades a
+  distant thing to the sky's colour at the horizon behind it; the client fades the whole frame
+  to one colour. That fog lies over what the lens sees first: a reflection or a surface behind
+  glass is not fogged by its own distance.
+* Smooth fluid surfaces, weather and biome blending are not implemented. Clouds are drawn in
+  HQ mode alone, when `HqOptions.clouds` asks for them: the client's fancy clouds, seen by the
+  lens and absent from reflections and light. A camera inside a cloud sees out of it. In quick
   mode the End's sky box is drawn as its fog colour, the dark disc vanilla draws below the
   horizon for a camera under sea level is not drawn, and the lightmap's daylight still
   follows the pre-1.21.11 day curve.
@@ -62,5 +67,5 @@ See [docs/SCOPE.md §3](SCOPE.md). The main gaps:
 * On the client's day plateau HQ mode's emitters are off unless `--emitter-intensity` states
   one, as in Chunky's default scene: a room lit only by lanterns is dark at noon
   ([docs/research/daylight-emitters.md](research/daylight-emitters.md)).
-* The game's sky draws no clouds and no weather, and HQ mode's lanterns are Chunky's emitters,
+* The game's sky draws no weather, and HQ mode's lanterns are Chunky's emitters,
   not the game's block light ([docs/research/game-sky.md](research/game-sky.md)).

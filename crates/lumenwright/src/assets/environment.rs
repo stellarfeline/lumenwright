@@ -60,6 +60,12 @@ pub struct EnvironmentState {
     /// `visual/sky_light_color`, `0xAARRGGBB`: the colour of that light (the
     /// lightmap's `SkyLightColor`).
     pub sky_light_color: u32,
+    /// `visual/cloud_color`, `0xAARRGGBB`; a zero alpha draws no clouds.
+    pub cloud_color: u32,
+    /// `visual/cloud_height`, blocks: the floor of the cloud layer.
+    pub cloud_height: f32,
+    /// `visual/cloud_fog_end_distance`, blocks.
+    pub cloud_fog_end: f32,
     /// The dimension's skybox.
     pub skybox: Skybox,
 }
@@ -89,6 +95,9 @@ const ATTRIBUTES: &[(&str, Kind, f64)] = &[
     ("visual/sky_light_factor", Kind::Float, 1.0),
     // `-1`: opaque white, as the unsigned word `0xFFFFFFFF`.
     ("visual/sky_light_color", Kind::Rgb, 4_294_967_295.0),
+    ("visual/cloud_color", Kind::Argb, 0.0),
+    ("visual/cloud_height", Kind::Float, 192.33),
+    ("visual/cloud_fog_end_distance", Kind::Float, 2048.0),
 ];
 
 /// The moon phases in `MoonPhase` order.
@@ -454,6 +463,9 @@ pub fn sample(
         sky_fog_end: f("visual/sky_fog_end_distance"),
         sky_light_factor: f("visual/sky_light_factor"),
         sky_light_color: values["visual/sky_light_color"].color(),
+        cloud_color: values["visual/cloud_color"].color(),
+        cloud_height: f("visual/cloud_height"),
+        cloud_fog_end: f("visual/cloud_fog_end_distance"),
         skybox,
     })
 }
