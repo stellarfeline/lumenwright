@@ -10,7 +10,7 @@ use lumenwright::glam::{DVec3, Vec3};
 use lumenwright::render::sky;
 use lumenwright::render::{BackendKind, Mode};
 use lumenwright::scene::camera::Camera;
-use lumenwright::world::Dimension;
+use lumenwright::world::{Dimension, Entity};
 use lumenwright::{
     ChunkRect, EntityPolicy, HqOptions, HqSkyModel, QuickOptions, QuickSkyColours, Rendered,
     Request, RequestError, Sky, SkyLook, StatedSky, StatedTick, WorldSource,
@@ -89,6 +89,8 @@ fn camera() -> Camera {
 fn request<'a>(world: &'a Path, jar: &'a Path, mode: Mode) -> Request<'a> {
     let cam = camera();
     Request {
+        stage: Default::default(),
+        sky_biome: None,
         world: WorldSource::Dir {
             path: world,
             dimension: Dimension::Overworld,
@@ -474,5 +476,472 @@ fn cpu_pixels_are_identical_across_thread_counts() {
                 "{mode:?}: radiance differs between 1 and {n} threads"
             );
         }
+    }
+}
+
+/// A stone floor at y 64 with a bed on it, seen from the south.
+fn stage_floor(dir: &Path) -> PathBuf {
+    let mut w = fixture::FixtureWorld::new();
+    let block = |name: &str, props: &[(&str, &str)]| lumenwright::world::BlockState {
+        name: format!("minecraft:{name}"),
+        properties: props
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect(),
+    };
+    for x in -12..=12 {
+        for z in -12..=12 {
+            w.set(x, 63, z, block("stone", &[]));
+        }
+    }
+    for (z, part) in [(-3, "foot"), (-4, "head")] {
+        w.set(
+            4,
+            64,
+            z,
+            block(
+                "red_bed",
+                &[("facing", "north"), ("part", part), ("occupied", "false")],
+            ),
+        );
+        w.block_entity([4, 64, z], "bed", vec![]);
+    }
+    w.entity("pig", [-4.0, 64.0, -3.0], 0.0, vec![]);
+    let world = dir.join("world");
+    w.write(&world).unwrap();
+    world
+}
+
+fn staged(id: &str, pos: [f64; 3], extra: Vec<(&str, fastnbt::Value)>) -> Entity {
+    let list = |v: &[f64]| fastnbt::Value::List(v.iter().map(|&d| d.into()).collect());
+    let mut c: std::collections::HashMap<String, fastnbt::Value> =
+        extra.into_iter().map(|(k, v)| (k.to_string(), v)).collect();
+    c.insert("id".into(), fastnbt::Value::String(id.into()));
+    c.insert("Pos".into(), list(&pos));
+    Entity::from_nbt(&c.into_iter().collect()).unwrap()
+}
+
+fn stage_request<'a>(world: &'a Path, jar: &'a Path, mode: Mode) -> Request<'a> {
+    let mut req = request(world, jar, mode);
+    req.camera = Camera {
+        pos: DVec3::new(0.0, 66.0, 6.0),
+        yaw: 180.0,
+        pitch: 12.0,
+        fov_y: 60.0,
+    };
+    req.chunks = ChunkRect::around(req.camera.pos, RADIUS);
+    req
+}
+
+/// Pixels that differ between two frames, as (left, middle, right) thirds.
+fn thirds(a: &lumenwright::Rendered, b: &lumenwright::Rendered) -> [usize; 3] {
+    let mut n = [0; 3];
+    for (i, (p, q)) in a.rgba.chunks(4).zip(b.rgba.chunks(4)).enumerate() {
+        if p != q {
+            n[(i % a.width as usize) * 3 / a.width as usize] += 1;
+        }
+    }
+    n
+}
+
+#[test]
+fn a_stage_places_a_body_and_leaves_one_out() {
+    let jar = require_jar!();
+    let dir = tmp("stage");
+    let world = stage_floor(&dir);
+    let plain = lumenwright::render(&stage_request(&world, &jar, Mode::Quick)).unwrap();
+    assert_eq!(plain.block_entity_stats.rendered.get("bed"), Some(&2));
+    assert_eq!(plain.entity_stats.rendered.get("pig"), Some(&1));
+
+    let hidden = |e: &Entity| e.short_id() == "pig";
+    let mut req = stage_request(&world, &jar, Mode::Quick);
+    req.stage.hidden = Some(&hidden);
+    let without = lumenwright::render(&req).unwrap();
+    assert_eq!(without.entity_stats.rendered.get("pig"), None);
+    let [l, m, r] = thirds(&plain, &without);
+    assert!(
+        l > 50 && m == 0 && r == 0,
+        "the pig alone went: {l} {m} {r}"
+    );
+
+    let mut bodies = [staged("minecraft:zombie", [0.0, 64.0, -3.0], vec![])];
+    let mut req = stage_request(&world, &jar, Mode::Quick);
+    req.stage.bodies = &bodies;
+    let stood = lumenwright::render(&req).unwrap();
+    assert_eq!(stood.entities_loaded, plain.entities_loaded + 1);
+    let [l, m, r] = thirds(&plain, &stood);
+    assert!(
+        l == 0 && m > 100 && r == 0,
+        "the zombie alone came: {l} {m} {r}"
+    );
+    // The moment it is caught in moves its pixels and nobody else's.
+    bodies[0].posture.aggressive = true;
+    let mut req = stage_request(&world, &jar, Mode::Quick);
+    req.stage.bodies = &bodies;
+    let raised = lumenwright::render(&req).unwrap();
+    let [l, m, r] = thirds(&stood, &raised);
+    assert!(
+        l == 0 && m > 10 && r == 0,
+        "its arms alone rose: {l} {m} {r}"
+    );
+    // The save was not written.
+    let again = lumenwright::render(&stage_request(&world, &jar, Mode::Quick)).unwrap();
+    assert!(plain.rgba == again.rgba);
+}
+
+/// A displayed lantern is an emitter in HQ mode: at midnight the floor by it is brighter
+/// than by a displayed stone of the same size.
+#[test]
+fn a_displayed_lantern_lights_the_floor_at_night() {
+    let jar = require_jar!();
+    let dir = tmp("displayed-lantern");
+    let world = stage_floor(&dir);
+    let floor = |name: &str| {
+        let state = fastnbt::Value::Compound(
+            [(
+                "Name".to_string(),
+                fastnbt::Value::String(format!("minecraft:{name}")),
+            )]
+            .into(),
+        );
+        let bodies = [staged(
+            "minecraft:block_display",
+            [-0.5, 64.0, 0.0],
+            vec![("block_state", state)],
+        )];
+        let mut req = stage_request(&world, &jar, Mode::Hq);
+        req.stage.bodies = &bodies;
+        req.hq.spp = 64;
+        req.sky = Sky::Vanilla {
+            time: Some(18000),
+            sun_dir: None,
+            hq: HqSkyModel::default(),
+        };
+        let f = lumenwright::render(&req).unwrap();
+        // The bottom rows: floor in front of the block.
+        let hdr = f.hdr.unwrap();
+        let row = f.width as usize * (f.height as usize - 12);
+        hdr[row..].iter().map(|p| p[0] + p[1] + p[2]).sum::<f32>()
+    };
+    let (lit, dark) = (floor("lantern"), floor("stone"));
+    assert!(lit > dark * 2.0, "lantern {lit}, stone {dark}");
+}
+
+/// The mean colour of a rectangle of a frame, 0..255.
+fn mean(f: &lumenwright::Rendered, x: std::ops::Range<u32>, y: std::ops::Range<u32>) -> [f32; 3] {
+    let mut sum = [0.0; 3];
+    let n = (x.len() * y.len()) as f32;
+    for j in y {
+        for i in x.clone() {
+            let p = ((j * f.width + i) * 4) as usize;
+            for (s, v) in sum.iter_mut().zip(&f.rgba[p..p + 3]) {
+                *s += *v as f32 / n;
+            }
+        }
+    }
+    sum
+}
+
+/// A frame's sky and fog are those of the biome the request names: here a data pack's red
+/// sky, with fog that ends at eight blocks.
+#[test]
+fn a_named_biome_gives_the_frame_its_sky_and_its_fog() {
+    let jar = require_jar!();
+    let dir = tmp("sky-biome");
+    let world = stage_floor(&dir);
+    let biome = dir.join("pack/data/demo/worldgen/biome");
+    std::fs::create_dir_all(&biome).unwrap();
+    std::fs::write(
+        biome.join("red.json"),
+        r##"{"attributes": {"minecraft:visual/sky_color": "#ff0000",
+            "minecraft:visual/fog_color": "#ff0000",
+            "minecraft:visual/fog_start_distance": 0.0,
+            "minecraft:visual/fog_end_distance": 8.0}}"##,
+    )
+    .unwrap();
+    let packs = [dir.join("pack")];
+    let draw = |biome: Option<&str>, fog: bool| {
+        let mut req = stage_request(&world, &jar, Mode::Hq);
+        req.resource_packs = &packs;
+        req.sky_biome = biome;
+        req.hq.fog = fog;
+        req.sky = Sky::Vanilla {
+            time: Some(6000),
+            sun_dir: None,
+            hq: HqSkyModel::GAME,
+        };
+        lumenwright::render(&req).unwrap()
+    };
+    let (own, red) = (draw(None, false), draw(Some("demo:red"), false));
+    let fogged = draw(Some("demo:red"), true);
+    let (w, h) = (own.width, own.height);
+    let sky = |f| mean(f, 0..w, 0..h / 12);
+    // The floor in front of the camera's feet is nearer than the fog's end, and the far
+    // floor, just under the horizon, is beyond it.
+    let far = |f| mean(f, 0..w / 8, h * 9 / 20..h / 2);
+    assert!(sky(&own)[2] > sky(&own)[0], "a blue sky: {:?}", sky(&own));
+    assert!(sky(&red)[0] > sky(&red)[2] + 60.0, "{:?}", sky(&red));
+    let (clear, lost) = (far(&red), far(&fogged));
+    assert!(clear[1] > lost[1] + 20.0, "{clear:?} {lost:?}");
+    assert!(lost[0] > lost[1] + 60.0, "the fog is red: {lost:?}");
+    assert_eq!(sky(&red), sky(&fogged), "the sky is not fogged");
+}
+
+/// Clouds change the sky alone, by day and at night, and they drift.
+#[test]
+fn clouds_are_drawn_when_asked_for() {
+    let jar = require_jar!();
+    let dir = tmp("clouds");
+    let world = stage_floor(&dir);
+    let draw = |time: i64, clouds: Option<f64>| {
+        let mut req = stage_request(&world, &jar, Mode::Hq);
+        req.camera.pitch = -20.0;
+        req.hq.clouds = clouds;
+        req.sky = Sky::Vanilla {
+            time: Some(time),
+            sun_dir: None,
+            hq: HqSkyModel::default(),
+        };
+        lumenwright::render(&req).unwrap()
+    };
+    let changed = |a: &lumenwright::Rendered, b: &lumenwright::Rendered| {
+        a.rgba
+            .chunks(4)
+            .zip(b.rgba.chunks(4))
+            .filter(|(p, q)| p.iter().zip(*q).any(|(x, y)| x.abs_diff(*y) > 8))
+            .count()
+    };
+    for time in [6000, 18000] {
+        let (clear, clouded) = (draw(time, None), draw(time, Some(0.0)));
+        let share = changed(&clear, &clouded) as f32 / (clear.width * clear.height) as f32;
+        assert!((0.05..0.95).contains(&share), "{time}: {share}");
+        assert!(changed(&clouded, &draw(time, Some(400.0))) > 0, "{time}");
+    }
+}
+
+/// A jack o'lantern's face burns out at night as Chunky shows it, and keeps its drawing when
+/// the caller states how bright it looks, the same on the CPU and on a GPU.
+#[test]
+fn a_stated_look_keeps_an_emitter_from_burning_out() {
+    let jar = require_jar!();
+    let dir = tmp("emitter-face");
+    let mut w = fixture::FixtureWorld::new();
+    let block = |name: &str, props: &[(&str, &str)]| lumenwright::world::BlockState {
+        name: format!("minecraft:{name}"),
+        properties: props
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect(),
+    };
+    for x in -8..=8 {
+        for z in -8..=8 {
+            w.set(x, 63, z, block("stone", &[]));
+        }
+    }
+    w.set(0, 64, 0, block("jack_o_lantern", &[("facing", "south")]));
+    let world = dir.join("world");
+    w.write(&world).unwrap();
+    let draw = |face: Option<f32>, backend: BackendKind| {
+        let mut req = stage_request(&world, &jar, Mode::Hq);
+        req.camera.pos = DVec3::new(0.5, 64.5, 3.0);
+        req.camera.pitch = 0.0;
+        req.backend = backend;
+        req.hq.spp = 32;
+        req.hq.emitter_face = face;
+        req.sky = Sky::Vanilla {
+            time: Some(18000),
+            sun_dir: None,
+            hq: HqSkyModel::default(),
+        };
+        lumenwright::render(&req).unwrap()
+    };
+    // The middle of the block, and the floor in front of it.
+    let lit = |f: &lumenwright::Rendered| mean(f, 86..106, 44..64);
+    let floor = |f: &lumenwright::Rendered| mean(f, 60..132, 95..108);
+    let burnt = draw(None, BackendKind::Cpu);
+    let kept = draw(Some(1.0), BackendKind::Cpu);
+    let (b, k) = (lit(&burnt), lit(&kept));
+    assert!(b[1] > k[1] + 20.0, "{b:?} {k:?}");
+    assert!(lit(&kept)[0] > 40.0, "{:?}", lit(&kept));
+    assert_eq!(
+        floor(&burnt),
+        floor(&kept),
+        "the light it casts is the same"
+    );
+    if lumenwright::render::create_backend(BackendKind::Gpu).is_err() {
+        eprintln!("skipping the GPU half: no GPU adapter");
+        return;
+    }
+    let gpu = draw(Some(1.0), BackendKind::Gpu);
+    for (a, b) in lit(&kept).iter().zip(lit(&gpu)) {
+        assert!((a - b).abs() < 2.0, "{:?} {:?}", lit(&kept), lit(&gpu));
+    }
+}
+
+/// A lit candle has its flame when the caller asks for one, and an unlit one has none.
+#[test]
+fn a_lit_candle_has_a_flame_when_asked_for() {
+    let jar = require_jar!();
+    let dir = tmp("candle-flames");
+    let draw = |lit: &str, flames: bool, mode: Mode| {
+        let mut w = fixture::FixtureWorld::new();
+        let candle = |props: &[(&str, &str)]| lumenwright::world::BlockState {
+            name: "minecraft:candle".into(),
+            properties: props
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
+        };
+        w.set(0, 64, 0, candle(&[("candles", "1"), ("lit", lit)]));
+        let world = dir.join(format!("world-{lit}-{flames}-{mode:?}"));
+        w.write(&world).unwrap();
+        let mut req = stage_request(&world, &jar, mode);
+        req.camera.pos = DVec3::new(0.5, 64.5, 1.5);
+        req.camera.pitch = 0.0;
+        req.entities.candle_flames = flames;
+        req.sky = Sky::Vanilla {
+            time: Some(18000),
+            sun_dir: None,
+            hq: HqSkyModel::default(),
+        };
+        lumenwright::render(&req).unwrap()
+    };
+    // Around the wick, half a block up in the middle of the frame.
+    let wick = |f: &lumenwright::Rendered| mean(f, 92..100, 50..58);
+    for mode in [Mode::Quick, Mode::Hq] {
+        let (bare, lit) = (draw("true", false, mode), draw("true", true, mode));
+        assert!(
+            wick(&lit)[0] > wick(&bare)[0] + 60.0,
+            "{mode:?}: {:?} {:?}",
+            wick(&bare),
+            wick(&lit)
+        );
+        assert_eq!(lit.missing_textures, Vec::<String>::new());
+        // A flame is yellow; the missing texture is as bright in red and has no green.
+        let w = wick(&lit);
+        assert!(
+            w[1] > w[2] + 20.0,
+            "{mode:?}: not the flame's picture: {w:?}"
+        );
+        assert_eq!(
+            draw("false", true, mode).rgba,
+            draw("false", false, mode).rgba
+        );
+    }
+}
+
+/// What a frame draws as the missing texture or the missing cube is named in its result,
+/// and a frame that lacks nothing names nothing.
+#[test]
+fn a_frame_names_what_it_could_not_find() {
+    let jar = require_jar!();
+    let dir = tmp("missing-named");
+    let draw = |name: &str, block: &str, skin: &str| {
+        let mut w = fixture::FixtureWorld::new();
+        w.set(
+            0,
+            64,
+            0,
+            lumenwright::world::BlockState {
+                name: block.into(),
+                properties: Default::default(),
+            },
+        );
+        let world = dir.join(name);
+        w.write(&world).unwrap();
+        let body = lumenwright::world::Entity::from_nbt(&std::collections::HashMap::from([
+            (
+                "id".to_string(),
+                fastnbt::Value::String("minecraft:mannequin".into()),
+            ),
+            (
+                "Pos".to_string(),
+                fastnbt::Value::List([1.5, 64.0, 0.5].map(fastnbt::Value::Double).to_vec()),
+            ),
+            (
+                "profile".to_string(),
+                fastnbt::Value::Compound(std::collections::HashMap::from([(
+                    "texture".to_string(),
+                    fastnbt::Value::String(skin.into()),
+                )])),
+            ),
+        ]))
+        .unwrap();
+        let bodies = [body];
+        let mut req = stage_request(&world, &jar, Mode::Quick);
+        req.stage.bodies = &bodies;
+        lumenwright::render(&req).unwrap()
+    };
+    let whole = draw("whole", "minecraft:stone", "entity/player/wide/steve");
+    assert_eq!(whole.missing_textures, Vec::<String>::new());
+    assert_eq!(whole.missing_models, Vec::<String>::new());
+    let lacking = draw("lacking", "nowhere:block", "nowhere:skin");
+    assert_eq!(lacking.missing_textures, ["nowhere:skin"]);
+    assert_eq!(lacking.missing_models, ["nowhere:block"]);
+}
+
+/// A villager's clothes are its type's and its profession's, and a worn head covers the
+/// body's own: each changes the picture, and the head is counted as drawn.
+#[test]
+fn a_villager_is_dressed_and_a_worn_head_is_drawn() {
+    use fastnbt::Value;
+    let jar = require_jar!();
+    let world = stage_floor(&tmp("dressed"));
+    let of = |pairs: Vec<(&str, Value)>| {
+        Value::Compound(pairs.into_iter().map(|(k, v)| (k.into(), v)).collect())
+    };
+    let text = |s: &str| Value::String(s.into());
+    let draw = |id: &str, extra: Vec<(&str, Value)>| {
+        let bodies = [staged(id, [0.0, 64.0, 1.0], extra)];
+        let mut req = stage_request(&world, &jar, Mode::Quick);
+        req.stage.bodies = &bodies;
+        lumenwright::render(&req).unwrap()
+    };
+    let changed = |a: &lumenwright::Rendered, b: &lumenwright::Rendered| {
+        a.rgba
+            .chunks(4)
+            .zip(b.rgba.chunks(4))
+            .filter(|(a, b)| a != b)
+            .count()
+    };
+    for id in ["minecraft:villager", "minecraft:zombie_villager"] {
+        let trade = |p: &str, level: i32| {
+            draw(
+                id,
+                vec![(
+                    "VillagerData",
+                    of(vec![
+                        ("type", text("minecraft:plains")),
+                        ("profession", text(p)),
+                        ("level", Value::Int(level)),
+                    ]),
+                )],
+            )
+        };
+        let none = trade("minecraft:none", 1);
+        let smith = trade("minecraft:weaponsmith", 1);
+        assert!(changed(&none, &smith) > 20, "{id}: a trade shows");
+        let master = trade("minecraft:weaponsmith", 5);
+        assert!(changed(&smith, &master) > 0, "{id}: the badge shows");
+        assert_eq!(smith.missing_textures, Vec::<String>::new());
+    }
+    let bare = draw("minecraft:zombie", vec![]);
+    let head = |item: &str| {
+        draw(
+            "minecraft:zombie",
+            vec![(
+                "equipment",
+                of(vec![(
+                    "head",
+                    of(vec![("id", text(item)), ("count", Value::Int(1))]),
+                )]),
+            )],
+        )
+    };
+    for item in ["player_head", "creeper_head", "skeleton_skull"] {
+        let worn = head(&format!("minecraft:{item}"));
+        assert!(changed(&bare, &worn) > 20, "{item}");
+        assert_eq!(worn.entity_stats.items_rendered.get(item), Some(&1));
+        assert_eq!(worn.entity_stats.items_skipped.get(item), None);
     }
 }

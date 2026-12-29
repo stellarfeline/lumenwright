@@ -87,7 +87,7 @@ Render a save from an explicit camera, path traced under the game's sky at dusk:
 lumenwright render -w path/to/save --camera 140,118,14 --look-at 56,82,58 --time 12800 --mode hq --spp 256 -o hq.png
 ```
 
-From Rust, with `lumenwright = "0.4.1"` in `[dependencies]`:
+From Rust, with `lumenwright = "0.5.0"` in `[dependencies]`:
 
 ```rust
 use std::path::Path;
@@ -110,9 +110,11 @@ let frame = lumenwright::render(&Request {
     width: 1280,
     height: 720,
     entities: EntityPolicy::default(),
+    stage: Stage::default(),
     quick: QuickOptions::default(),
     hq: HqOptions::default(),
     sky: Sky::default(),
+    sky_biome: None,
 })?;
 // frame.rgba: RGBA8, top row first.
 ```

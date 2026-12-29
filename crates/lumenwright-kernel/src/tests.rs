@@ -491,6 +491,30 @@ fn an_emitter_seen_from_the_camera_shows_its_emitted_light() {
     }
 }
 
+/// With an emitter's look stated the lens sees the texel times the emittance times it, and
+/// the lamp lights the floor as before.
+#[test]
+fn a_stated_look_changes_what_the_lens_sees_of_an_emitter_and_not_its_light() {
+    let mut s = lamp_scene(EMITTER_SAMPLING_ONE, false);
+    s.params.frame = [1, 1, 0, 1];
+    s.params.cam_pos = [7.5, 2.0, 7.5, 0.01];
+    s.params.cam_right = [1.0, 0.0, 0.0, 0.0];
+    s.params.cam_up = [0.0, 0.0, -1.0, 0.0];
+    let mut look = |up: f32, face: f32| {
+        s.params.cam_fwd = [0.0, up, 0.0, 1.0];
+        s.params.misc_f[3] = face;
+        let v = s.view();
+        (0..64)
+            .map(|i| crate::render_sample(&v, 0, 0, i).x)
+            .sum::<f32>()
+            / 64.0
+    };
+    assert!((look(1.0, 1.5) - LAMP_EMITTANCE * 1.5).abs() < 1e-4);
+    let floor = look(-1.0, 0.0);
+    assert!(floor > 0.0);
+    assert_eq!(look(-1.0, 1.5), floor);
+}
+
 #[test]
 fn sin_cos_turns_is_within_its_bound_of_f64() {
     use crate::math::{MAX_TURN_ERROR, sin_cos_turns};

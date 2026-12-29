@@ -1,5 +1,5 @@
 //! Block entities whose look vanilla draws in Java code (`BlockEntityRenderer`s):
-//! signs and hanging signs with their text, bells, lectern and enchanting-table
+//! signs and hanging signs with their text, bells, beds, lectern and enchanting-table
 //! books, chests, banners, decorated pots, skulls and heads.
 //!
 //! Geometry is data (`assets/block_entity_models.json`, the same cuboid and box-UV
@@ -19,6 +19,7 @@ use super::{Alpha, EntityLight, Quad, Scene};
 use crate::assets::ResourceStore;
 use crate::assets::atlas::{AtlasBuilder, load_texture};
 use crate::assets::font::Font;
+use crate::assets::items::ItemStack;
 use crate::assets::lang::{DEFAULT_LANGUAGE, Lang};
 use crate::assets::source::{norm_loc, split_loc};
 use crate::assets::unifont;
@@ -41,6 +42,12 @@ impl BlockEntityModels {
     pub fn load_builtin() -> BlockEntityModels {
         serde_json::from_str(BUILTIN_MODELS).expect("bundled block_entity_models.json is valid")
     }
+}
+
+/// The bundled models, parsed once: for what draws them outside a block-entity plan.
+fn bundled() -> &'static BlockEntityModels {
+    static MODELS: std::sync::OnceLock<BlockEntityModels> = std::sync::OnceLock::new();
+    MODELS.get_or_init(BlockEntityModels::load_builtin)
 }
 
 /// A block entity record from a chunk.
@@ -145,6 +152,17 @@ impl PoseEdit {
             rotation: [x, y, z],
         }
     }
+
+    fn apply(&self, pp: &mut PartPose) {
+        if let Some(x) = self.pivot_x {
+            pp.pivot[0] = x;
+        }
+        for i in 0..3 {
+            if let Some(r) = self.rotation[i] {
+                pp.rotation[i] = r;
+            }
+        }
+    }
 }
 
 struct Planned {
@@ -233,6 +251,7 @@ pub fn plan(ctx: &PlanContext, list: &[BlockEntity]) -> BlockEntityPlan {
                 plan_sign(ctx, be, state, t, font, lang, &mut out.stats, &mut draws)
             }
             "bell" => plan_bell(state, t, &mut draws),
+            "bed" => plan_bed(state, t, &mut draws),
             "chest" | "trapped_chest" | "ender_chest" | "copper_chest" => {
                 plan_chest(state, t, &mut draws)
             }
@@ -585,6 +604,26 @@ fn plan_bell(state: &BlockState, t: Mat4, draws: &mut Vec<Draw>) -> Option<&'sta
     Some("bell")
 }
 
+/// `BedRenderer.submitPiece`: one half of a bed in its dye's texture, `preparePose`d by the
+/// facing: translate(0, 0.5625, 0) rotX(90), then rotZ(180 + yaw) about the centre.
+fn plan_bed(state: &BlockState, t: Mat4, draws: &mut Vec<Draw>) -> Option<&'static str> {
+    let dye = state.short_name().strip_suffix("_bed")?;
+    let half = match state.prop("part") {
+        Some("head") => "bed_head",
+        _ => "bed_foot",
+    };
+    let yaw = facing_yrot(state.prop("facing").unwrap_or("south"));
+    let centre = Vec3::splat(0.5);
+    let m = t
+        * tr(0.0, 0.5625, 0.0)
+        * Mat4::from_rotation_x(std::f32::consts::FRAC_PI_2)
+        * Mat4::from_translation(centre)
+        * Mat4::from_rotation_z((180.0 + yaw).to_radians())
+        * Mat4::from_translation(-centre);
+    draws.push(model(&format!("minecraft:entity/bed/{dye}"), half, m));
+    Some("bed")
+}
+
 fn plan_chest(state: &BlockState, t: Mat4, draws: &mut Vec<Draw>) -> Option<&'static str> {
     let name = state.short_name();
     let base = match name.strip_prefix("waxed_").unwrap_or(name) {
@@ -638,12 +677,11 @@ pub(crate) fn chest_textures(state: &BlockState) -> Vec<String> {
 /// 0..1 space into the scene, as `ChestRenderer` draws it closed; false for any
 /// other state.
 pub(crate) fn draw_chest(scene: &Scene, state: &BlockState, t: &Mat4, out: &mut Vec<Quad>) -> bool {
-    static MODELS: std::sync::OnceLock<BlockEntityModels> = std::sync::OnceLock::new();
     let mut draws = Vec::new();
     if plan_chest(state, *t, &mut draws).is_none() {
         return false;
     }
-    let models = MODELS.get_or_init(BlockEntityModels::load_builtin);
+    let models = bundled();
     for d in draws {
         if let Draw::Model {
             model, texture, m, ..
@@ -941,20 +979,20 @@ const DEFAULT_SKINS: [&str; 18] = [
     "wide/zuri",
 ];
 
-/// A player head's skin from the save alone: the profile's `texture` asset when a
-/// resource pack provides it, else the default skin for the profile's UUID
+/// A player head's skin from what is stored alone: the profile's `texture` asset when
+/// a resource pack provides it, else the default skin for the profile's UUID
 /// (`DefaultPlayerSkin.get`), else Steve. Skins are never fetched.
-fn player_head_texture(ctx: &PlanContext, be: &BlockEntity) -> String {
-    if let Some(tex) = nbt::get_str(&be.nbt, "profile.texture") {
+fn player_head_texture(store: &ResourceStore, holder: &Compound) -> String {
+    if let Some(tex) = nbt::get_str(holder, "profile.texture") {
         let (ns, path) = split_loc(tex);
         for cand in [format!("{ns}:{path}"), format!("{ns}:entity/{path}")] {
-            if ctx.store.resolve("textures", &cand, "png").is_some() {
+            if store.resolve("textures", &cand, "png").is_some() {
                 return cand;
             }
         }
         log::debug!("player head skin {tex} not found; using a default skin");
     }
-    if let Some(id) = nbt::get(&be.nbt, "profile.id").and_then(nbt::as_f64_list)
+    if let Some(id) = nbt::get(holder, "profile.id").and_then(nbt::as_f64_list)
         && id.len() == 4
     {
         // UUID.hashCode() of the int-array form is the XOR of its four ints.
@@ -963,6 +1001,98 @@ fn player_head_texture(ctx: &PlanContext, be: &BlockEntity) -> String {
         return format!("minecraft:entity/player/{}", DEFAULT_SKINS[i]);
     }
     "minecraft:entity/player/wide/steve".into()
+}
+
+/// The bundled model and the texture of a head of kind `ty` (`zombie`, `player`...);
+/// `holder` is the compound that holds a player head's `profile`.
+fn skull_look(
+    ty: &str,
+    holder: &Compound,
+    store: &ResourceStore,
+) -> Option<(&'static str, String)> {
+    Some(match ty {
+        "skeleton" => ("skull_mob", "minecraft:entity/skeleton/skeleton".into()),
+        "wither_skeleton" => (
+            "skull_mob",
+            "minecraft:entity/skeleton/wither_skeleton".into(),
+        ),
+        "creeper" => ("skull_mob", "minecraft:entity/creeper/creeper".into()),
+        "zombie" => ("skull_humanoid", "minecraft:entity/zombie/zombie".into()),
+        "player" => ("skull_humanoid", player_head_texture(store, holder)),
+        "dragon" => ("skull_dragon", "minecraft:entity/enderdragon/dragon".into()),
+        "piglin" => ("skull_piglin", "minecraft:entity/piglin/piglin".into()),
+        _ => return None,
+    })
+}
+
+/// The rest pose of a head turned by `yaw` radians.
+fn skull_poses(ty: &str, yaw: f32) -> Vec<(&'static str, PoseEdit)> {
+    let mut poses = vec![("head", PoseEdit::rot(Some(0.0), Some(yaw), None))];
+    match ty {
+        // DragonHeadModel / PiglinHeadModel.setupAnim at animation 0.
+        "dragon" => poses.push(("jaw", PoseEdit::rot(Some(0.2), None, None))),
+        "piglin" => {
+            poses.push((
+                "left_ear",
+                PoseEdit::rot(None, None, Some(-(1.0 + 2.5) * 0.2)),
+            ));
+            poses.push((
+                "right_ear",
+                PoseEdit::rot(None, None, Some((1.0 + 2.5) * 0.2)),
+            ));
+        }
+        _ => {}
+    }
+    poses
+}
+
+/// A head carried as an item: the kind of head, its bundled model and its texture.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HeadItem {
+    ty: String,
+    model: &'static str,
+    /// The texture the head samples, for the atlas.
+    pub texture: String,
+}
+
+impl HeadItem {
+    /// Reads a head's look from its stack (`player_head`, `zombie_head`,
+    /// `skeleton_skull`...); `None` for any other item.
+    pub fn of(stack: &ItemStack, store: &ResourceStore) -> Option<HeadItem> {
+        let name = stack.id.strip_prefix("minecraft:")?;
+        let ty = name
+            .strip_suffix("_head")
+            .or_else(|| name.strip_suffix("_skull"))?;
+        let mut holder = Compound::new();
+        if let Some(p) = stack.component("profile") {
+            holder.insert("profile".into(), p.clone());
+        }
+        let (model, texture) = skull_look(ty, &holder, store)?;
+        Some(HeadItem {
+            ty: ty.into(),
+            model,
+            texture,
+        })
+    }
+
+    /// Draws the head as `SkullBlockRenderer.submitSkull` does off a block, turned half
+    /// round: `m` is the pose it is submitted at.
+    pub fn emit(&self, scene: &Scene, m: &Mat4, out: &mut Vec<Quad>) {
+        let Some(def) = bundled().models.get(self.model) else {
+            return;
+        };
+        let m = *m * tr(0.5, 0.0, 0.5) * Mat4::from_scale(Vec3::new(-1.0, -1.0, 1.0));
+        let poses = skull_poses(&self.ty, std::f32::consts::PI);
+        let pose = |name: &str, pp: &mut PartPose| {
+            if let Some((_, e)) = poses.iter().find(|(n, _)| *n == name) {
+                e.apply(pp);
+            }
+        };
+        let sprite = scene.atlas.sprite(&self.texture);
+        for part in &def.parts {
+            part_quads(part, &m, &sprite, def.texture_size, &pose, out);
+        }
+    }
 }
 
 fn plan_skull(
@@ -982,28 +1112,7 @@ fn plan_skull(
     } else {
         (name.strip_suffix("_head")?, false)
     };
-    let (model_name, texture) = match ty {
-        "skeleton" => (
-            "skull_mob",
-            "minecraft:entity/skeleton/skeleton".to_string(),
-        ),
-        "wither_skeleton" => (
-            "skull_mob",
-            "minecraft:entity/skeleton/wither_skeleton".to_string(),
-        ),
-        "creeper" => ("skull_mob", "minecraft:entity/creeper/creeper".to_string()),
-        "zombie" => (
-            "skull_humanoid",
-            "minecraft:entity/zombie/zombie".to_string(),
-        ),
-        "player" => ("skull_humanoid", player_head_texture(ctx, be)),
-        "dragon" => (
-            "skull_dragon",
-            "minecraft:entity/enderdragon/dragon".to_string(),
-        ),
-        "piglin" => ("skull_piglin", "minecraft:entity/piglin/piglin".to_string()),
-        _ => return None,
-    };
+    let (model_name, texture) = skull_look(ty, &be.nbt, ctx.store)?;
     // SkullBlockRenderer.submitSkull.
     let (base, deg) = if wall {
         let facing = state.prop("facing").unwrap_or("north");
@@ -1022,25 +1131,7 @@ fn plan_skull(
         (t * tr(0.5, 0.0, 0.5), rotation_degrees(state))
     };
     let m = base * Mat4::from_scale(Vec3::new(-1.0, -1.0, 1.0));
-    let mut poses = vec![(
-        "head",
-        PoseEdit::rot(Some(0.0), Some(deg.to_radians()), None),
-    )];
-    match ty {
-        // DragonHeadModel / PiglinHeadModel.setupAnim at animation 0.
-        "dragon" => poses.push(("jaw", PoseEdit::rot(Some(0.2), None, None))),
-        "piglin" => {
-            poses.push((
-                "left_ear",
-                PoseEdit::rot(None, None, Some(-(1.0 + 2.5) * 0.2)),
-            ));
-            poses.push((
-                "right_ear",
-                PoseEdit::rot(None, None, Some((1.0 + 2.5) * 0.2)),
-            ));
-        }
-        _ => {}
-    }
+    let poses = skull_poses(ty, deg.to_radians());
     draws.push(Draw::Model {
         model: model_name,
         texture,
@@ -1079,14 +1170,7 @@ pub fn build_quads(scene: &mut Scene, models: &BlockEntityModels, plan: &BlockEn
                     let pose = |name: &str, pp: &mut PartPose| {
                         for (n, e) in poses {
                             if *n == name {
-                                if let Some(x) = e.pivot_x {
-                                    pp.pivot[0] = x;
-                                }
-                                for i in 0..3 {
-                                    if let Some(r) = e.rotation[i] {
-                                        pp.rotation[i] = r;
-                                    }
-                                }
+                                e.apply(pp);
                             }
                         }
                     };
@@ -1134,6 +1218,7 @@ pub fn build_quads(scene: &mut Scene, models: &BlockEntityModels, plan: &BlockEn
                         shade: false,
                         full_bright: *full_bright,
                         block_light: 0,
+                        fixed: None,
                     };
                 }
             }

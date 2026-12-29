@@ -94,6 +94,9 @@ pub struct ItemStack {
     pub count: i32,
     /// Data components by name, as stored (`dyed_color` or `minecraft:dyed_color`); read them with [`ItemStack::component`].
     pub components: Compound,
+    /// How many ticks its holder has been using it (a drawn bow, a raised shield): what
+    /// `using_item` and `use_duration` ask. A save does not hold it; `None` is at rest.
+    pub in_use: Option<f32>,
 }
 
 impl ItemStack {
@@ -119,6 +122,7 @@ impl ItemStack {
             id,
             count,
             components,
+            in_use: None,
         })
     }
 
@@ -357,7 +361,8 @@ fn condition(m: &Json, stack: &ItemStack) -> bool {
         "minecraft:custom_model_data" => custom_model_data(m, stack, "flags")
             .and_then(nbt::as_i64)
             .is_some_and(|f| f != 0),
-        // using_item, broken, selected, carried, extended_view, fishing_rod/cast,
+        "minecraft:using_item" => stack.in_use.is_some(),
+        // broken, selected, carried, extended_view, fishing_rod/cast,
         // bundle/has_selected_item, keybind_down, view_entity: an item at rest.
         _ => false,
     }
@@ -419,7 +424,10 @@ fn range_value(m: &Json, stack: &ItemStack) -> f32 {
         "minecraft:custom_model_data" => custom_model_data(m, stack, "floats")
             .and_then(nbt::as_f64)
             .unwrap_or(0.0) as f32,
-        // compass, time, cooldown, crossbow/pull, use_duration, use_cycle,
+        "minecraft:use_duration" => stack.in_use.unwrap_or(0.0),
+        // CrossbowPull: the share of the 25 ticks a crossbow takes to load.
+        "minecraft:crossbow/pull" => (stack.in_use.unwrap_or(0.0) / 25.0).clamp(0.0, 1.0),
+        // compass, time, cooldown, use_cycle,
         // bundle/fullness: an item at rest.
         _ => 0.0,
     }
@@ -496,6 +504,7 @@ mod tests {
 
     fn stack(id: &str, components: Vec<(&str, Value)>) -> ItemStack {
         ItemStack {
+            in_use: None,
             id: norm_loc(id),
             count: 1,
             components: components

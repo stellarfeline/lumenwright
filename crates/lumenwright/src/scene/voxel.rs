@@ -64,7 +64,7 @@ pub struct HqStats {
     pub overlay_bricks: usize,
     /// Entity and block-entity quads.
     pub entity_quads: usize,
-    /// Emitting blocks in the emitter list.
+    /// Emitting blocks and displayed blocks in the emitter list.
     pub emitters: usize,
 }
 
@@ -430,8 +430,31 @@ pub fn build_hq(scene: &Scene) -> anyhow::Result<HqScene> {
     stats.overlay_bricks = ov_cells.len() / OV_CELL_WORDS as usize;
     stats.entity_quads = overlay.len();
 
-    let (emitters, emitter_grid) = emitter_list(&models, &emitter_sites);
-    stats.emitters = emitter_sites.len();
+    let mut lights: Vec<([i32; 3], GpuEmitter)> = emitter_sites
+        .iter()
+        .map(|&(c, m)| (c, block_emitter(c, &models[m as usize])))
+        .collect();
+    // A body that emits (a displayed lantern) is an emitter at its quads' middle; they
+    // are in grid space already.
+    for r in &scene.entity_emitters {
+        let own = &scene.entity_quads[r.clone()];
+        let sum: Vec3 = own.iter().map(|q| q.p0 + (q.eu + q.ev) * 0.5).sum();
+        let at = (sum / own.len() as f32).floor();
+        lights.push((
+            [at.x as i32, at.y as i32, at.z as i32],
+            GpuEmitter {
+                pos: [0.0, 0.0, 0.0, f32::from_bits(entity_base + r.start as u32)],
+                faces: [own.len() as u32, 0, 0, 0],
+            },
+        ));
+    }
+    let emitter_grid = emitter_grid(&lights);
+    let emitter_count = lights.len() as u32;
+    let mut emitters: Vec<GpuEmitter> = lights.into_iter().map(|(_, e)| e).collect();
+    if emitters.is_empty() {
+        emitters.push(GpuEmitter::default());
+    }
+    stats.emitters = emitter_count as usize;
     if log::log_enabled!(log::Level::Info) && !emitter_sites.is_empty() {
         let mut by_name: std::collections::BTreeMap<&str, usize> = Default::default();
         for &([x, y, z], _) in &emitter_sites {
@@ -476,7 +499,7 @@ pub fn build_hq(scene: &Scene) -> anyhow::Result<HqScene> {
         dims,
         offsets: [off_top, off_bricks, off_ov_top, off_ov_cells, off_ov_quads],
         see_through,
-        emitter_count: emitter_sites.len() as u32,
+        emitter_count,
         emitters,
         emitter_grid,
         stats,
@@ -531,35 +554,33 @@ fn add_instance(
 /// getGridSizeDefault`, chunky-dev/chunky 156e2bb).
 pub const EMITTER_CELL: i32 = 10;
 
-/// The emitter list and the emitter grid (layouts in `lumenwright_kernel::scene`) from
-/// (voxel corner in grid space, model id) sites: Chunky's `Grid.addEmitter` and
+/// The emitter of a block at a voxel corner in grid space.
+fn block_emitter(c: [i32; 3], model: &GpuModel) -> GpuEmitter {
+    GpuEmitter {
+        pos: [
+            c[0] as f32,
+            c[1] as f32,
+            c[2] as f32,
+            f32::from_bits(model.quad_offset),
+        ],
+        faces: [model.quad_count, 0, 0, 0],
+    }
+}
+
+/// The emitter grid (layout in `lumenwright_kernel::scene`) of emitters by the voxel each
+/// stands in: Chunky's `Grid.addEmitter` and
 /// `Grid.prepare` (GPL-3.0, chunky-dev/chunky 156e2bb). Cells of [`EMITTER_CELL`]
 /// blocks span the emitters' cells and one more on each side; each emitter is listed
 /// in its own cell and in its 26 neighbours. An emitter's faces are its block model's
 /// quads. Chunky's cells start at its octree origin, the loaded chunks' smallest
 /// corner with the height rounded down to a multiple of 16; these start at the grid
 /// origin, the same point when the scene's lowest height is the world's.
-fn emitter_list(models: &[GpuModel], sites: &[([i32; 3], u32)]) -> (Vec<GpuEmitter>, Vec<u32>) {
+fn emitter_grid(sites: &[([i32; 3], GpuEmitter)]) -> Vec<u32> {
     if sites.is_empty() {
         let mut grid = vec![0u32; EMITTER_GRID_HEADER as usize];
         grid[0] = EMITTER_CELL as u32;
-        return (vec![GpuEmitter::default()], grid);
+        return grid;
     }
-    let emitters: Vec<GpuEmitter> = sites
-        .iter()
-        .map(|&(c, m)| {
-            let model = models[m as usize];
-            GpuEmitter {
-                pos: [
-                    c[0] as f32,
-                    c[1] as f32,
-                    c[2] as f32,
-                    f32::from_bits(model.quad_offset),
-                ],
-                faces: [model.quad_count, 0, 0, 0],
-            }
-        })
-        .collect();
     let cell_of = |c: [i32; 3]| c.map(|v| v.div_euclid(EMITTER_CELL));
     let (mut lo, mut hi) = ([i32::MAX; 3], [i32::MIN; 3]);
     for &(c, _) in sites {
@@ -603,7 +624,7 @@ fn emitter_list(models: &[GpuModel], sites: &[([i32; 3], u32)]) -> (Vec<GpuEmitt
         list.extend_from_slice(c);
     }
     grid.extend(list);
-    (emitters, grid)
+    grid
 }
 
 #[cfg(test)]
@@ -615,17 +636,15 @@ mod tests {
     /// back through the kernel's own cell lookup.
     #[test]
     fn the_emitter_grid_lists_every_emitter_within_a_cell() {
-        let models = vec![
-            GpuModel::default(),
-            GpuModel {
-                quad_offset: 3,
-                quad_count: 2,
-                flags: 0,
-                _pad: 0,
-            },
-        ];
-        let sites: Vec<([i32; 3], u32)> = vec![([25, 3, 0], 1), ([4, 40, 17], 1), ([26, 3, 1], 1)];
-        let (emitters, grid) = emitter_list(&models, &sites);
+        let model = GpuModel {
+            quad_offset: 3,
+            quad_count: 2,
+            flags: 0,
+            _pad: 0,
+        };
+        let sites = [[25, 3, 0], [4, 40, 17], [26, 3, 1]].map(|c| (c, block_emitter(c, &model)));
+        let emitters = sites.map(|(_, e)| e);
+        let grid = emitter_grid(&sites);
         assert_eq!(emitters.len(), 3);
         assert_eq!(emitters[1].pos, [4.0, 40.0, 17.0, f32::from_bits(3)]);
         assert_eq!(emitters[1].face_count(), 2);

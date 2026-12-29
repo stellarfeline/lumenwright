@@ -189,7 +189,8 @@ pub struct Params {
     /// Water absorption coefficients per block (Beer-Lambert); w = water IOR.
     pub water_color: [f32; 4],
     /// x = emitter intensity (Chunky's, see [`GpuQuad::emittance`]), y = ray epsilon,
-    /// z = the sky cache's resolution (0: no sky), w unused.
+    /// z = the sky cache's resolution (0: no sky), w = the brightness an emitter shows a
+    /// path that has not bounced, 0 for the light it emits (see [`crate::integrator`]).
     pub misc_f: [f32; 4],
     /// Grid size in bricks (xyz); w = brick count.
     pub grid_dims: [u32; 4],

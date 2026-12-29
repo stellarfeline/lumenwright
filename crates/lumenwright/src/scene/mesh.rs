@@ -413,6 +413,8 @@ pub fn build_mesh(scene: &Scene, p: &MeshParams) -> Mesh {
         ];
         let (sky, block) = if el.full_bright {
             (15, 15)
+        } else if let Some([sky, block]) = el.fixed {
+            (sky, block)
         } else {
             let (sky, block) = scene.volume.light(w[0], w[1], w[2]);
             (sky, block.max(el.block_light))

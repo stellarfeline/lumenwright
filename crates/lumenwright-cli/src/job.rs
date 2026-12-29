@@ -272,6 +272,8 @@ pub fn run(a: &RenderArgs) -> Result<RenderReport> {
         sky_intensity: a.sky_intensity.unwrap_or(1.0),
     };
     let req = Request {
+        stage: Default::default(),
+        sky_biome: None,
         world: WorldSource::Opened(&world),
         chunks: ChunkRect::around(cam.pos, r),
         jar: &jar_path,
@@ -287,6 +289,7 @@ pub fn run(a: &RenderArgs) -> Result<RenderReport> {
             unknown: a.unknown_entities.into(),
             block_entities: !a.no_block_entities,
             players: a.players,
+            candle_flames: false,
         },
         quick: QuickOptions {
             ssaa: a.ssaa,
@@ -300,11 +303,14 @@ pub fn run(a: &RenderArgs) -> Result<RenderReport> {
             max_bounces: a.max_bounces,
             seed: a.seed,
             emitter_intensity: a.emitter_intensity,
+            emitter_face: None,
             emitter_sampling: a.emitter_sampling.into(),
             prevent_normal_emitter: a.prevent_normal_emitter,
             exposure: a.exposure,
             tonemap: a.tonemap.map(Into::into),
             water_plane: a.water_plane,
+            clouds: None,
+            fog: false,
         },
         sky: Sky::Vanilla {
             time: a.time,

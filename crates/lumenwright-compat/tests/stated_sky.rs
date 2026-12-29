@@ -79,6 +79,8 @@ fn request<'a>(
         fov_y: 60.0,
     };
     Request {
+        stage: Default::default(),
+        sky_biome: None,
         world: WorldSource::Dir {
             path: world,
             dimension: Dimension::Overworld,

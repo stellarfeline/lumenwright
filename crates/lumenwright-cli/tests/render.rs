@@ -1254,6 +1254,7 @@ fn every_item_definition_in_the_jar_resolves() {
             .trim_start_matches("assets/minecraft/items/")
             .trim_end_matches(".json");
         let stack = ItemStack {
+            in_use: None,
             id: format!("minecraft:{name}"),
             count: 1,
             components: Default::default(),

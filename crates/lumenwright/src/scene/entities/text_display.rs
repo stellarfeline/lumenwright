@@ -65,6 +65,7 @@ struct PlannedQuad {
 struct Planned {
     quads: Vec<PlannedQuad>,
     light: [i32; 3],
+    brightness: Option<[u8; 2]>,
     see_through: bool,
     anchor: Vec3,
 }
@@ -171,6 +172,7 @@ pub fn plan(
         out.planned.push(Planned {
             quads,
             light: [lp.x as i32, lp.y as i32, lp.z as i32],
+            brightness: super::stated_brightness(e),
             see_through: e.flag("see_through"),
             anchor: rel,
         });
@@ -289,6 +291,7 @@ pub fn build_quads(scene: &mut Scene, plan: &TextDisplayPlan) {
             shade: false,
             full_bright: false,
             block_light: 0,
+            fixed: p.brightness,
         };
         for q in &p.quads {
             let sprite = scene.atlas.sprite(&q.texture);
@@ -344,6 +347,7 @@ mod tests {
             yaw: 0.0,
             pitch: 0.0,
             nbt: c,
+            posture: Default::default(),
         }
     }
 

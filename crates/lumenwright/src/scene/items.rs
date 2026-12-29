@@ -11,6 +11,7 @@ use std::rc::Rc;
 
 use glam::{Mat4, Vec3};
 
+use super::block_entities::HeadItem;
 use super::entities::{EntityModels, ModelDef, PartPose, part_quads, rest_pose, transform_quad};
 use super::{Quad, Scene};
 use crate::assets::ResourceStore;
@@ -56,9 +57,20 @@ pub enum Piece {
         /// The tint each `tintindex` takes, by index; an index past the end is untinted.
         tints: Vec<Tint>,
     },
-    /// `minecraft:shield`, posed by its base model's transforms.
-    Shield {
-        /// The base model whose `display` transforms pose the shield.
+    /// A model vanilla draws in Java code, bundled by its kind (`minecraft:shield`,
+    /// `minecraft:trident`) and posed by its base model's transforms.
+    Special {
+        /// The bundled model's name.
+        kind: String,
+        /// The base model whose `display` transforms pose it.
+        base: Rc<BakedItem>,
+    },
+    /// A mob's or player's head (`HeadSpecialRenderer`, `PlayerHeadSpecialRenderer`),
+    /// drawn as the placed head is.
+    Head {
+        /// Which head, and its texture.
+        head: HeadItem,
+        /// The base model whose `display` transforms pose it.
         base: Rc<BakedItem>,
     },
 }
@@ -402,10 +414,18 @@ impl<'a> ItemBakery<'a> {
                     Some(item) => out.pieces.push(Piece::Model { item, tints }),
                     None => out.undrawn.push(format!("no model {model}")),
                 },
-                ItemLayer::Special { kind, base } if kind == "minecraft:shield" => {
+                ItemLayer::Special { kind, base } if self.special_model(&kind).is_some() => {
                     match self.model(&base) {
-                        Some(base) => out.pieces.push(Piece::Shield { base }),
+                        Some(base) => out.pieces.push(Piece::Special { kind, base }),
                         None => out.undrawn.push(format!("no model {base}")),
+                    }
+                }
+                ItemLayer::Special { kind, base }
+                    if matches!(kind.as_str(), "minecraft:head" | "minecraft:player_head") =>
+                {
+                    match (HeadItem::of(stack, self.store), self.model(&base)) {
+                        (Some(head), Some(base)) => out.pieces.push(Piece::Head { head, base }),
+                        _ => out.undrawn.push(format!("special model {kind}")),
                     }
                 }
                 ItemLayer::Special { kind, .. } => {
@@ -425,10 +445,13 @@ impl<'a> ItemBakery<'a> {
                         ab.add(&q.texture);
                     }
                 }
-                Piece::Shield { .. } => {
-                    if let Some(def) = self.special_model("minecraft:shield") {
+                Piece::Special { kind, .. } => {
+                    if let Some(def) = self.special_model(kind) {
                         ab.add(&def.texture);
                     }
+                }
+                Piece::Head { head, .. } => {
+                    ab.add(&head.texture);
                 }
             }
         }
@@ -465,17 +488,19 @@ impl<'a> ItemBakery<'a> {
                         out.push(q);
                     }
                 }
-                Piece::Shield { base } => {
-                    let Some(def) = self.special_model("minecraft:shield") else {
+                Piece::Special { kind, base } => {
+                    let Some(def) = self.special_model(kind) else {
                         continue;
                     };
-                    // ShieldSpecialRenderer: scale(1, -1, -1), then the model.
+                    // ShieldSpecialRenderer, TridentSpecialRenderer: scale(1, -1, -1), then
+                    // the model.
                     let t = *m * base.transform(ctx) * Mat4::from_scale(Vec3::new(1.0, -1.0, -1.0));
                     let sprite = scene.atlas.sprite(&def.texture);
                     for part in &def.parts {
                         part_quads(part, &t, &sprite, def.texture_size, &rest_pose, out);
                     }
                 }
+                Piece::Head { head, base } => head.emit(scene, &(*m * base.transform(ctx)), out),
             }
         }
     }
@@ -668,6 +693,7 @@ mod tests {
     #[test]
     fn armour_items_name_their_asset_and_slot() {
         let st = |id: &str| ItemStack {
+            in_use: None,
             id: id.into(),
             count: 1,
             components: Default::default(),

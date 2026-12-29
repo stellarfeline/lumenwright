@@ -18,12 +18,7 @@ const WANTED: &[&str] = &[
     "lang/",
     "atlases/",
 ];
-const SKIPPED: &[&str] = &[
-    "textures/gui/",
-    "textures/particle/",
-    "textures/mob_effect/",
-    "textures/trims/",
-];
+const SKIPPED: &[&str] = &["textures/gui/", "textures/mob_effect/", "textures/trims/"];
 
 /// All resources loaded into memory, keyed by path inside the pack
 /// (e.g. `assets/minecraft/textures/block/stone.png`).

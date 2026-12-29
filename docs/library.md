@@ -9,9 +9,9 @@ The library is on crates.io as `lumenwright`, with its kernel `lumenwright-kerne
 
 ```toml
 [dependencies]
-lumenwright = "0.4.1"                                                         # CPU, Metal, Vulkan, DX12
-# lumenwright = { version = "0.4.1", default-features = false }              # CPU only
-# lumenwright = { version = "0.4.1", default-features = false, features = ["gpu"] }
+lumenwright = "0.5.0"                                                         # CPU, Metal, Vulkan, DX12
+# lumenwright = { version = "0.5.0", default-features = false }              # CPU only
+# lumenwright = { version = "0.5.0", default-features = false, features = ["gpu"] }
 ```
 
 The `cuda` feature embeds the kernel's PTX, which `scripts/build-ptx.sh` builds in a clone of
@@ -24,9 +24,17 @@ the build stops and says so; nothing is downloaded. See [Library](#library) for 
 `lumenwright::render(&Request)` draws one frame and returns a `Rendered`. The request names
 every input: the world (a save directory, or a `World` you opened) and the inclusive chunk
 rectangle to load, the client jar and resource packs as paths, the camera, the mode, the
-backend, the size, the quick and HQ options, which entities to draw, and the sky. The sky is
+backend, the size, the quick and HQ options, which entities to draw, the stage, and the sky. The sky is
 either vanilla's at a time of day (`Sky::Vanilla`) or the colours and sun you state
 (`Sky::Stated`).
+
+The stage (`Stage`) holds bodies placed for this picture alone, and a test for the saved ones
+it leaves out; the save is never written. A body is a `world::Entity`, made from a compound
+as `/summon` would take it (`Entity::from_nbt`, with `id`, `Pos` and `Rotation`), and its
+`world::Posture` is the moment it is caught in: riding, the head's yaw, how far through a
+walk or a blow, the item it is using, aggressive, dying. `Posture::joints` sets a part's
+rotation by hand, or hides it; `scene::entities::EntityModels::part_names` lists a kind's
+parts.
 
 A stated sky (`StatedSky::new(quick, hq)`) is drawn as given: quick mode draws your colours
 and sun, HQ mode traces your Chunky sun and sky, and the environment is sampled at the
@@ -59,12 +67,15 @@ let frame = lumenwright::render(&Request {
     width: 1280,
     height: 720,
     entities: EntityPolicy::default(),
+    stage: Stage::default(),
     quick: QuickOptions::default(),
     hq: HqOptions::default(),
     sky: Sky::default(),
+    sky_biome: None,
 })?;
 // frame.rgba: RGBA8, top row first. frame.backend, frame.backend_fallback,
 // frame.timings, frame.entity_stats, frame.block_entity_stats: what was drawn and how.
+// frame.missing_textures, frame.missing_models: what was drawn magenta and black because no layer has it.
 ```
 
 `render` does not look for a jar, use the network, write files or print. When it refuses a

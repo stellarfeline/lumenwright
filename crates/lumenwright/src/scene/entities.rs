@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, HashMap};
 use glam::{Mat4, Quat, Vec3};
 use serde::Deserialize;
 
+use super::block_entities::HeadItem;
 use super::items::{ItemBakery, Prepared, bounds, rendered_amount};
 use super::{Alpha, EntityLight, Quad, Scene};
 use crate::assets::atlas::{AtlasBuilder, WHITE_TEXTURE};
@@ -122,6 +123,10 @@ pub struct ModelDef {
     /// layer; without it a baby draws this model at half scale.
     #[serde(default)]
     pub baby: Option<Box<ModelDef>>,
+    /// The model drawn for a profile whose skin is `slim` (`PlayerModel` with three-pixel
+    /// arms), in place of this one.
+    #[serde(default)]
+    pub slim: Option<Box<ModelDef>>,
     /// The layers vanilla's renderer draws over the body (`RenderLayer`s), in order.
     #[serde(default)]
     pub layers: Vec<LayerDef>,
@@ -168,6 +173,13 @@ pub enum LayerKind {
     /// `SimpleEquipmentLayer`: the item in the body slot through its equipment asset's
     /// layers of `equipment` type.
     Equipment,
+    /// `RenderLayer.coloredCutoutModelCopyLayerRender` with no colour: a second skin worn
+    /// over the body in its own texture (`DrownedOuterLayer`).
+    Overlay,
+    /// `VillagerProfessionLayer`: the clothes of a villager's `VillagerData`, its type's,
+    /// then its profession's and its level's badge. `texture` is the folder of the kind's
+    /// clothes (`entity/villager`).
+    Villager,
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -223,8 +235,48 @@ impl EntityModels {
         m
     }
 
+    /// The names of the parts of a kind's model, parents before children: what
+    /// [`crate::world::Posture::joints`] may set. `None` for a kind with no model.
+    pub fn part_names(&self, id: &str) -> Option<Vec<&str>> {
+        fn add<'a>(parts: &'a [PartDef], out: &mut Vec<&'a str>) {
+            for p in parts {
+                out.push(&p.name);
+                add(&p.children, out);
+            }
+        }
+        let mut out = Vec::new();
+        add(&self.models.get(&norm_loc(id))?.parts, &mut out);
+        Some(out)
+    }
+
+    /// The model an entity draws, a baby's or a slim skin's in place of its kind's, and
+    /// the model's own scale.
+    fn of(&self, e: &Entity) -> Option<(&ModelDef, f32)> {
+        let def = self.models.get(&e.id)?;
+        Some(match (&def.baby, is_baby(e)) {
+            (Some(baby), true) => (baby.as_ref(), baby.scale),
+            (None, true) => (def, def.scale * 0.5),
+            _ => match &def.slim {
+                Some(slim) if is_slim(e) => (slim.as_ref(), slim.scale),
+                _ => (def, def.scale),
+            },
+        })
+    }
+
     /// Gives every model with `parts_from` the parts and texture size it names.
     fn resolve_shared_parts(&mut self) {
+        // A slim skin changes the arms alone: the model file states those, and the rest is
+        // the wide model's.
+        for d in self.models.values_mut() {
+            let Some(slim) = &d.slim else { continue };
+            let mut full = d.clone();
+            full.slim = None;
+            for p in &slim.parts {
+                let at = full.parts.iter().position(|q| q.name == p.name);
+                full.parts[at.expect("a slim part replaces one of the model's")] = p.clone();
+            }
+            d.slim = Some(Box::new(full));
+        }
         let shared: Vec<(String, String)> = self
             .models
             .iter()
@@ -302,6 +354,10 @@ fn fallback_hitbox(id: &str) -> [f32; 2] {
 /// Text displays: laid out and placed before the atlas is packed, drawn after.
 pub mod text_display;
 
+mod posture;
+
+use posture::Stance;
+
 fn texture_exists(store: &ResourceStore, loc: &str) -> bool {
     store.resolve("textures", loc, "png").is_some()
 }
@@ -326,7 +382,8 @@ fn entity_texture(def: &ModelDef, e: &Entity, store: &ResourceStore) -> String {
                 return cand;
             }
         }
-        log::debug!("mannequin skin {tex} not found; using the default skin");
+        // As the client does: a skin that is not there is the missing texture, not another skin.
+        return format!("{ns}:{path}");
     }
     default
 }
@@ -453,12 +510,8 @@ pub fn register_layer_textures(
     ab: &mut AtlasBuilder,
 ) {
     for e in entities {
-        let Some(adult) = models.models.get(&e.id) else {
+        let Some((def, _)) = models.of(e) else {
             continue;
-        };
-        let def = match (&adult.baby, is_baby(e)) {
-            (Some(baby), true) => baby.as_ref(),
-            _ => adult,
         };
         ab.add(&norm_loc(&def.texture));
         for layer in &def.layers {
@@ -823,6 +876,9 @@ pub fn build_entity_quads(
     let mut lights: Vec<EntityLight> = Vec::new();
     let mut stats = EntityStats::default();
     let mut scratch = Vec::new();
+    // Ranges of `scene.entity_quads` that emit light in HQ mode, one per body.
+    let base = scene.entity_quads.len();
+    let mut emitters: Vec<std::ops::Range<usize>> = Vec::new();
     for e in entities {
         let id = e.short_id().to_string();
         // Entity position relative to the scene origin (f64 first for precision).
@@ -876,11 +932,9 @@ pub fn build_entity_quads(
                 },
                 &id,
             );
-            fill_lights(
-                &quads,
-                &mut lights,
-                light_at(m.transform_point3(Vec3::ZERO)),
-            );
+            let mut l = light_at(rel);
+            l.fixed = stated_brightness(e);
+            fill_lights(&quads, &mut lights, l);
             continue;
         }
 
@@ -910,12 +964,7 @@ pub fn build_entity_quads(
             continue;
         }
 
-        if let Some(adult) = models.models.get(&e.id) {
-            let (def, mut scale) = match (&adult.baby, is_baby(e)) {
-                (Some(baby), true) => (baby.as_ref(), baby.scale),
-                (None, true) => (adult, adult.scale * 0.5),
-                _ => (adult, adult.scale),
-            };
+        if let Some((def, mut scale)) = models.of(e) {
             let tex = entity_texture(def, e, store);
             let sprite = scene.atlas.sprite(&tex);
             if id == "armor_stand" && e.flag("Small") {
@@ -926,6 +975,7 @@ pub fn build_entity_quads(
             }
             let root = placement_root(def.placement, e, rel, scale);
             let kind_pose = kind_pose(&id, e);
+            let stance = Stance::of(e);
             let stand = (id == "armor_stand").then(|| armor_stand_pose(e));
             let no_plate = e.flag("NoBasePlate");
             let show_arms = e.flag("ShowArms");
@@ -934,6 +984,7 @@ pub fn build_entity_quads(
             // sticks follow the body, the arms show with `ShowArms`.
             let pose = |name: &str, p: &mut PartPose| {
                 kind_pose(name, p);
+                stance.pose(name, p);
                 let Some(sp) = &stand else { return };
                 let of = |n: &str| sp.iter().find(|(k, _)| *k == n).map(|(_, r)| *r);
                 match name {
@@ -957,7 +1008,8 @@ pub fn build_entity_quads(
                 }
             };
             let mut drew = false;
-            let mut light = light_at(rel + Vec3::new(0.0, def.hitbox[1] * scale * 0.5, 0.0));
+            let tall = def.hitbox[1] * scale * posture::body_scale(e);
+            let mut light = light_at(eyes(rel, tall));
             light.block_light = def.block_light;
             if !invisible {
                 for part in &def.parts {
@@ -978,7 +1030,7 @@ pub fn build_entity_quads(
                 drew |= draw_minecart_contents(scene, e, &frame, &mut scratch, &mut quads);
             }
             fill_lights(&quads, &mut lights, light);
-            if let Some((family, shift)) = holder_kind(&id) {
+            if let Some((family, shift)) = holder_kind(e) {
                 // A top-level part as posed for this frame.
                 let posed = |name: &str| -> Option<(PartPose, [f32; 3])> {
                     let part = def.parts.iter().find(|p| p.name == name)?;
@@ -993,8 +1045,12 @@ pub fn build_entity_quads(
                 };
                 // The armour mesh copies the rotations of the body parts it covers.
                 let armor_pose = |name: &str, p: &mut PartPose| {
-                    if let Some((pp, _)) = posed(name) {
+                    let rest = def.parts.iter().find(|p| p.name == name);
+                    if let (Some((pp, _)), Some(rest)) = (posed(name), rest) {
                         p.rotation = pp.rotation;
+                        for a in 0..3 {
+                            p.pivot[a] += pp.pivot[a] - rest.pivot[a];
+                        }
                     }
                 };
                 for c in carried(e) {
@@ -1021,13 +1077,31 @@ pub fn build_entity_quads(
                             drew = true;
                         }
                         Carried::Item(stack, ctx) if ctx == DisplayContext::Head => {
-                            // CustomHeadLayer.translateToHead, on the posed head.
                             let Some((head, sc)) = posed("head") else {
                                 continue;
                             };
+                            // CustomHeadLayer.Transforms: a villager's head sits higher.
+                            let (lift, skull_lift) = if id == "zombie_villager" {
+                                (-0.117_187_5, -0.074_218_75)
+                            } else {
+                                (0.0, 0.0)
+                            };
+                            // A worn head goes over the body's own, a little larger.
+                            if let Some(skull) = HeadItem::of(&stack, store) {
+                                let m = root
+                                    * part_matrix(&head, sc)
+                                    * Mat4::from_translation(Vec3::new(0.0, skull_lift, 0.0))
+                                    * Mat4::from_scale(Vec3::new(1.1875, -1.1875, -1.1875))
+                                    * Mat4::from_translation(Vec3::new(-0.5, 0.0, -0.5));
+                                skull.emit(scene, &m, &mut quads);
+                                bump(&mut stats.items_rendered, short(&stack.id));
+                                drew = true;
+                                continue;
+                            }
+                            // CustomHeadLayer.translateToHead, on the posed head.
                             let m = root
                                 * part_matrix(&head, sc)
-                                * Mat4::from_translation(Vec3::new(0.0, -0.25, 0.0))
+                                * Mat4::from_translation(Vec3::new(0.0, -0.25 + lift, 0.0))
                                 * Mat4::from_rotation_y(std::f32::consts::PI)
                                 * Mat4::from_scale(Vec3::new(0.625, -0.625, -0.625));
                             drew |= draw_item(
@@ -1052,6 +1126,12 @@ pub fn build_entity_quads(
                                 * Mat4::from_rotation_x((-90f32).to_radians())
                                 * Mat4::from_rotation_y(std::f32::consts::PI)
                                 * Mat4::from_translation(Vec3::new(side / 16.0, 0.125, -0.625));
+                            let main = right != posture::left_handed(e);
+                            let m = if main {
+                                m * posture::stab_item(e, &stack)
+                            } else {
+                                m
+                            };
                             drew |= draw_item(
                                 bakery, scene, &mut stats, &id, &stack, ctx, &m, &mut quads,
                             );
@@ -1078,9 +1158,23 @@ pub fn build_entity_quads(
                 continue;
             };
             let m = Mat4::from_translation(rel) * display_transform(e, opts.view);
+            let first = quads.len();
             push_block_model(scene, &state, &m, rel, &mut scratch, &mut quads);
-            light_pos = m.transform_point3(Vec3::splat(0.5));
+            // HQ mode: a displayed block that emits shines as the placed one does.
+            let emittance = crate::assets::blockinfo::emittance(&state);
+            if emittance > 0.0 && quads.len() > first {
+                for q in &mut quads[first..] {
+                    q.emittance = emittance;
+                }
+                emitters.push(base + first..base + quads.len());
+            }
+            // DisplayRenderer: the light of the cell its own position is in, not of
+            // where its transformation moves the block, or its stated brightness.
+            let mut l = light_at(rel);
+            l.fixed = stated_brightness(e);
             bump(&mut stats.rendered, &id);
+            fill_lights(&quads, &mut lights, l);
+            continue;
         } else if let Some(state) = item_frame_state(e) {
             // ItemFrameRenderer: from the entity, 0.46875 out along the facing to the
             // block centre, then turned so the frame's back (+z) is on the wall.
@@ -1186,6 +1280,7 @@ pub fn build_entity_quads(
     );
     scene.entity_quads.extend(quads);
     scene.entity_quad_light.extend(lights);
+    scene.entity_emitters.extend(emitters);
     scene.entity_stats = stats;
 }
 
@@ -1228,8 +1323,12 @@ pub fn equipment(e: &Entity) -> Equipment {
 /// Entities whose renderer has the armour, held-item and head-item layers: the
 /// armour mesh family they wear, and the x shift (pixels, outward) their
 /// `translateToHand` gives an arm (`SkeletonModel` moves it by one).
-fn holder_kind(id: &str) -> Option<(&'static str, f32)> {
-    Some(match id {
+///
+/// A slim skin's arm is a pixel narrower, and `PlayerModel.translateToHand` moves the
+/// hand half a pixel for it.
+fn holder_kind(e: &Entity) -> Option<(&'static str, f32)> {
+    Some(match e.short_id() {
+        "mannequin" | "player" if is_slim(e) => ("humanoid_armor", 0.5),
         "armor_stand" => ("armor_stand_armor", 0.0),
         "mannequin" | "player" | "zombie" | "husk" | "drowned" | "giant" | "zombie_villager"
         | "zombified_piglin" | "piglin" | "piglin_brute" => ("humanoid_armor", 0.0),
@@ -1275,13 +1374,14 @@ pub fn carried(e: &Entity) -> Vec<Carried> {
                     id: "minecraft:firework_rocket".into(),
                     count: 1,
                     components: Default::default(),
+                    in_use: None,
                 });
             out.push(Carried::Item(s, DisplayContext::Ground));
         }
-        _ if holder_kind(id).is_some() => {
-            let eq = equipment(e);
-            let left_handed = e.flag("LeftHanded");
-            let (right, left) = if left_handed {
+        _ if holder_kind(e).is_some() => {
+            let mut eq = equipment(e);
+            posture::mark_in_use(e, &mut eq);
+            let (right, left) = if posture::left_handed(e) {
                 (eq.offhand, eq.mainhand)
             } else {
                 (eq.mainhand, eq.offhand)
@@ -1489,6 +1589,13 @@ fn fill_lights(quads: &[Quad], lights: &mut Vec<EntityLight>, light: EntityLight
     lights.extend(std::iter::repeat_n(light, n));
 }
 
+/// Where a body takes its light: its eyes (`Entity.getLightProbePosition`), at
+/// `EntityDimensions`' default 0.85 of its height. A seated or half-buried body
+/// has its feet inside a block, where there is no light.
+fn eyes(feet: Vec3, tall: f32) -> Vec3 {
+    feet + Vec3::new(0.0, tall * 0.85, 0.0)
+}
+
 fn light_at(p: Vec3) -> EntityLight {
     let p = p.floor();
     EntityLight::shaded([p.x as i32, p.y as i32, p.z as i32])
@@ -1499,15 +1606,30 @@ fn is_baby(e: &Entity) -> bool {
     e.num_field("Age").unwrap_or(0.0) < 0.0 || e.flag("IsBaby")
 }
 
+/// Whether an avatar's skin is worn on the slim model (`profile.model`).
+fn is_slim(e: &Entity) -> bool {
+    posture::is_avatar(e.short_id()) && e.str_field("profile.model") == Some("slim")
+}
+
+/// A display's `brightness`: the sky and block light it is drawn at instead of its cell's.
+fn stated_brightness(e: &Entity) -> Option<[u8; 2]> {
+    let b = nbt::get(&e.nbt, "brightness").and_then(nbt::compound)?;
+    let of = |k: &str| nbt::get_f64(b, k).unwrap_or(0.0).clamp(0.0, 15.0) as u8;
+    Some([of("sky"), of("block")])
+}
+
 /// Where an entity's renderer puts its model's origin, scaled by `scale`.
 fn placement_root(p: Placement, e: &Entity, rel: Vec3, scale: f32) -> Mat4 {
     let flip = Mat4::from_scale(Vec3::new(-1.0, -1.0, 1.0));
     match p {
-        // LivingEntityRenderer: translate(pos) rotY(180 - yaw) scale(-1,-1,1) scale(s)
+        // LivingEntityRenderer: translate(pos) scale(`minecraft:scale`) rotY(180 - yaw),
+        // the turn of a body that is not upright, scale(-1,-1,1) scale(s)
         // translate(0,-1.501,0).
         Placement::Living => {
             Mat4::from_translation(rel)
+                * Mat4::from_scale(Vec3::splat(posture::body_scale(e)))
                 * Mat4::from_rotation_y((180.0 - e.yaw).to_radians())
+                * posture::body_turn(e)
                 * flip
                 * Mat4::from_scale(Vec3::splat(scale))
                 * Mat4::from_translation(Vec3::new(0.0, -1.501, 0.0))
@@ -1728,6 +1850,48 @@ const DYES: [&str; 16] = [
     "black",
 ];
 
+/// What a villager wears (`VillagerProfessionLayer`), innermost first: its type's
+/// clothes, then, on an adult with a profession, the profession's and its level's badge.
+fn villager_clothes(dir: &str, e: &Entity) -> Vec<String> {
+    let field = |k: &str, d: &str| -> (String, String) {
+        let v = nbt::get_str(&e.nbt, &format!("VillagerData.{k}")).unwrap_or(d);
+        let (ns, path) = crate::assets::source::split_loc(v);
+        (ns.to_string(), path.to_string())
+    };
+    let (ns, ty) = field("type", "plains");
+    let mut out = vec![format!("{ns}:{dir}/type/{ty}")];
+    let (ns, trade) = field("profession", "none");
+    if trade != "none" && !is_baby(e) {
+        out.push(format!("{ns}:{dir}/profession/{trade}"));
+        if trade != "nitwit" {
+            let level = e.num_field("VillagerData.level").unwrap_or(1.0) as usize;
+            let badge = ["stone", "iron", "gold", "emerald", "diamond"][level.clamp(1, 5) - 1];
+            out.push(format!("minecraft:{dir}/profession_level/{badge}"));
+        }
+    }
+    out
+}
+
+/// Whether the clothes of a villager's type are drawn without their head, because the
+/// profession brings a hat: the `hat` of each texture's `villager` metadata.
+fn villager_hides_type_head(clothes: &[String], store: &ResourceStore) -> bool {
+    let hat = |loc: &str| -> String {
+        store
+            .resolve("textures", loc, "png.mcmeta")
+            .and_then(|b| serde_json::from_slice::<serde_json::Value>(b).ok())
+            .and_then(|v| v.pointer("/villager/hat")?.as_str().map(String::from))
+            .unwrap_or_else(|| "none".into())
+    };
+    let Some(trade) = clothes.get(1) else {
+        return false;
+    };
+    match hat(trade).as_str() {
+        "none" => false,
+        "partial" => hat(&clothes[0]) == "full",
+        _ => true,
+    }
+}
+
 /// What one layer draws for an entity: each texture with its tint, and whether it is
 /// drawn at full brightness.
 fn layer_draws(layer: &LayerDef, e: &Entity, store: &ResourceStore) -> Vec<(String, u32, bool)> {
@@ -1746,6 +1910,11 @@ fn layer_draws(layer: &LayerDef, e: &Entity, store: &ResourceStore) -> Vec<(Stri
             }
             vec![(norm_loc(&layer.texture), color, false)]
         }
+        LayerKind::Villager => villager_clothes(&layer.texture, e)
+            .into_iter()
+            .map(|t| (t, 0xFFFFFF, false))
+            .collect(),
+        LayerKind::Overlay => vec![(norm_loc(&layer.texture), 0xFFFFFF, false)],
         LayerKind::Eyes | LayerKind::Emissive => vec![(norm_loc(&layer.texture), 0xFFFFFF, true)],
         LayerKind::Equipment => {
             let slot = layer.slot.as_deref().unwrap_or("body");
@@ -1780,12 +1949,20 @@ fn draw_layers(
 ) {
     let mut drawn = 0;
     for layer in &def.layers {
-        for (tex, tint, bright) in layer_draws(layer, e, store) {
+        let draws = layer_draws(layer, e, store);
+        let headless = layer.kind == LayerKind::Villager && {
+            let clothes: Vec<String> = draws.iter().map(|d| d.0.clone()).collect();
+            villager_hides_type_head(&clothes, store)
+        };
+        for (i, (tex, tint, bright)) in draws.into_iter().enumerate() {
             drawn += 1;
             let sprite = scene.atlas.sprite(&tex);
             let size = layer.texture_size.unwrap_or(def.texture_size);
             let before = out.len();
             for part in layer.parts.as_ref().unwrap_or(&def.parts) {
+                if headless && i == 0 && part.name == "head" {
+                    continue;
+                }
                 let mut p = part.clone();
                 grow(&mut p, drawn as f32 * 0.01);
                 part_quads(&p, root, &sprite, size, pose, out);
@@ -1831,12 +2008,78 @@ mod tests {
         }
     }
 
+    /// Someone seated on a stair in cell 4 has a position a little under that cell,
+    /// so the middle of the body is still inside the stair.
+    #[test]
+    fn a_seated_body_takes_its_light_at_its_eyes() {
+        let feet = Vec3::new(0.5, 4.0 - 0.17, 0.5);
+        assert_eq!(light_at(feet + Vec3::new(0.0, 0.9, 0.0)).pos, [0, 4, 0]);
+        assert_eq!(light_at(eyes(feet, 1.8)).pos, [0, 5, 0]);
+        // Standing on open floor, the eyes are in the upper cell of the two.
+        assert_eq!(light_at(eyes(Vec3::new(0.5, 4.0, 0.5), 1.8)).pos, [0, 5, 0]);
+    }
+
+    #[test]
+    fn a_villagers_hat_hides_the_head_of_its_type() {
+        let data = |ty: &str, trade: &str, level: i32| {
+            let s = |v: &str| fastnbt::Value::String(v.into());
+            fastnbt::Value::Compound(
+                [
+                    ("type".to_string(), s(ty)),
+                    ("profession".to_string(), s(trade)),
+                    ("level".to_string(), fastnbt::Value::Int(level)),
+                ]
+                .into(),
+            )
+        };
+        let wears = |ty: &str, trade: &str, level: i32| {
+            let e = entity(
+                "villager",
+                0.0,
+                vec![("VillagerData", data(ty, trade, level))],
+            );
+            villager_clothes("entity/villager", &e)
+        };
+        let at = |s: &str| format!("minecraft:entity/villager/{s}");
+        assert_eq!(wears("plains", "none", 3), [at("type/plains")]);
+        assert_eq!(
+            wears("snow", "nitwit", 3),
+            [at("type/snow"), at("profession/nitwit")]
+        );
+        assert_eq!(
+            wears("snow", "farmer", 9),
+            [
+                at("type/snow"),
+                at("profession/farmer"),
+                at("profession_level/diamond")
+            ]
+        );
+        let mut store = ResourceStore::default();
+        for (name, hat) in [
+            ("type/snow", "full"),
+            ("profession/farmer", "full"),
+            ("profession/butcher", "partial"),
+        ] {
+            store.insert(
+                &format!("assets/minecraft/textures/entity/villager/{name}.png.mcmeta"),
+                format!(r#"{{"villager":{{"hat":"{hat}"}}}}"#).into_bytes(),
+            );
+        }
+        let hides = |ty: &str, trade: &str| villager_hides_type_head(&wears(ty, trade, 1), &store);
+        assert!(hides("plains", "farmer"));
+        assert!(hides("snow", "butcher"));
+        assert!(!hides("plains", "butcher"));
+        assert!(!hides("snow", "mason"));
+        assert!(!hides("snow", "none"));
+    }
+
     fn entity(id: &str, yaw: f32, nbt: Vec<(&str, fastnbt::Value)>) -> Entity {
         Entity {
             id: format!("minecraft:{id}"),
             pos: [0.0; 3],
             yaw,
             pitch: 0.0,
+            posture: Default::default(),
             nbt: nbt.into_iter().map(|(k, v)| (k.to_string(), v)).collect(),
         }
     }
@@ -1860,13 +2103,13 @@ mod tests {
     /// The bounds of one top-level part, or of the whole body.
     fn part_bounds(e: &Entity, only: Option<&str>) -> (Vec3, Vec3) {
         let models = EntityModels::load_builtin();
-        let adult = &models.models[&e.id];
-        let (def, scale) = match (&adult.baby, is_baby(e)) {
-            (Some(b), true) => (b.as_ref(), b.scale),
-            _ => (adult, adult.scale),
-        };
+        let (def, scale) = models.of(e).expect("a model");
         let root = placement_root(def.placement, e, Vec3::ZERO, scale);
-        let pose = kind_pose(e.short_id(), e);
+        let (kind, stance) = (kind_pose(e.short_id(), e), Stance::of(e));
+        let pose = |n: &str, p: &mut PartPose| {
+            kind(n, p);
+            stance.pose(n, p);
+        };
         let mut out = Vec::new();
         for p in def
             .parts
@@ -1880,6 +2123,58 @@ mod tests {
 
     fn near(a: f32, b: f32) -> bool {
         (a - b).abs() < 0.02
+    }
+
+    #[test]
+    fn a_slim_skin_narrows_the_arms_alone() {
+        let profile = |model: &str| {
+            fastnbt::Value::Compound(
+                [("model".to_string(), fastnbt::Value::String(model.into()))].into(),
+            )
+        };
+        for id in ["player", "mannequin"] {
+            let wide = entity(id, 0.0, vec![("profile", profile("wide"))]);
+            let slim = entity(id, 0.0, vec![("profile", profile("slim"))]);
+            let span = |e: &Entity, part: &str| {
+                let (lo, hi) = part_bounds(e, Some(part));
+                hi.x - lo.x
+            };
+            // One pixel of the 0.9375-scaled model.
+            for arm in ["left_arm", "right_arm"] {
+                let d = span(&wide, arm) - span(&slim, arm);
+                assert!((d - 0.9375 / 16.0).abs() < 1e-3, "{id} {arm}: {d}");
+            }
+            assert_eq!(span(&wide, "body"), span(&slim, "body"));
+            assert_eq!(holder_kind(&slim).unwrap().1, 0.5);
+        }
+    }
+
+    #[test]
+    fn a_scaled_body_grows_from_its_feet() {
+        let scale = fastnbt::Value::Compound(
+            [
+                ("id".to_string(), fastnbt::Value::String("scale".into())),
+                ("base".to_string(), fastnbt::Value::Double(2.0)),
+            ]
+            .into(),
+        );
+        let big = entity(
+            "zombie",
+            0.0,
+            vec![("attributes", fastnbt::Value::List(vec![scale]))],
+        );
+        let (_, hi) = body_bounds(&entity("zombie", 0.0, vec![]));
+        let (lo2, hi2) = body_bounds(&big);
+        assert!(near(lo2.y, 0.0) && near(hi2.y, hi.y * 2.0), "{lo2} {hi2}");
+    }
+
+    #[test]
+    fn a_kinds_parts_can_be_named() {
+        let m = EntityModels::load_builtin();
+        let names = m.part_names("player").unwrap();
+        assert!(names.contains(&"right_arm") && names.contains(&"right_sleeve"));
+        assert_eq!(m.part_names("minecraft:player"), m.part_names("player"));
+        assert!(m.part_names("no_such_kind").is_none());
     }
 
     #[test]

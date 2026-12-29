@@ -18,7 +18,7 @@ use lumenwright_kernel::scene::{
 use crate::assets;
 use crate::render::post::{self, Tonemap};
 use crate::render::sky::{self, HqSky, QuickSky};
-use crate::render::{self, BackendKind, CameraRays, HqFrame, Mode, QuickFrame};
+use crate::render::{self, BackendKind, CameraRays, HqFrame, Mode, QuickFrame, air};
 use crate::scene::block_entities::{self, BlockEntityStats};
 use crate::scene::camera::Camera;
 use crate::scene::entities::EntityStats;
@@ -81,6 +81,9 @@ pub struct EntityPolicy {
     pub block_entities: bool,
     /// Also draw the players of `level.dat` and `playerdata` (needs `entities`).
     pub players: bool,
+    /// Draw the flame over every lit candle. The client's flames are particles, which no
+    /// save holds; these stand where and as large as its particles are born.
+    pub candle_flames: bool,
 }
 
 impl Default for EntityPolicy {
@@ -90,6 +93,7 @@ impl Default for EntityPolicy {
             unknown: UnknownEntities::Box,
             block_entities: true,
             players: false,
+            candle_flames: false,
         }
     }
 }
@@ -190,6 +194,11 @@ pub struct HqOptions {
     /// plateau, elsewhere each look's own, mixed by the day weight: Chunky's
     /// [`DEFAULT_EMITTER_INTENSITY`] and, under the game's sky, [`GAME_EMITTER_INTENSITY`].
     pub emitter_intensity: Option<f32>,
+    /// How bright an emitter looks where the lens sees it, itself or through water and
+    /// glass: its texture times its block's emittance times this, in place of the light it
+    /// emits, which burns a lantern's glass out in a night's exposure. The light it casts is
+    /// the same. `None` shows the emitted light, as Chunky does.
+    pub emitter_face: Option<f32>,
     /// How emitters are sampled at a diffuse surface (Chunky's emitter sampling
     /// strategy).
     pub emitter_sampling: EmitterSampling,
@@ -207,6 +216,12 @@ pub struct HqOptions {
     /// below the sea level (see [`water_plane_height`]). A far frame over an ocean then
     /// shows the sea to the horizon. `None` draws none.
     pub water_plane: Option<f64>,
+    /// The client's fancy clouds, this many ticks into the game's time (they drift with
+    /// it), seen by the lens alone. `None` draws none.
+    pub clouds: Option<f64>,
+    /// Lays the client's environmental fog over what the lens sees
+    /// ([`crate::render::air::lay_fog`]). The render distance's own fog is not laid.
+    pub fog: bool,
 }
 
 /// The height of the water plane for a sea level: the surface of a source block in the
@@ -225,11 +240,14 @@ impl Default for HqOptions {
             max_bounces: 4,
             seed: 0,
             emitter_intensity: None,
+            emitter_face: None,
             emitter_sampling: EmitterSampling::One,
             prevent_normal_emitter: false,
             exposure: 1.0,
             tonemap: None,
             water_plane: None,
+            clouds: None,
+            fog: false,
         }
     }
 }
@@ -403,6 +421,19 @@ pub struct QuickSkyColours {
     pub sky_factor: f32,
 }
 
+/// Bodies placed for the picture and bodies of the save left out of it. Nothing is
+/// written to the save. The default changes nothing.
+///
+/// A body is an [`Entity`]: its kind, place and compound as a save would hold them, and
+/// its [`crate::world::Posture`], the moment it is caught in.
+#[derive(Clone, Copy, Default)]
+pub struct Stage<'a> {
+    /// Drawn with the save's entities, under the same [`EntityPolicy`].
+    pub bodies: &'a [Entity],
+    /// Which of the save's entities (and players) are left out; `None` leaves none out.
+    pub hidden: Option<&'a (dyn Fn(&Entity) -> bool + Sync)>,
+}
+
 /// One frame to draw. Every input is explicit.
 #[derive(Clone, Copy)]
 pub struct Request<'a> {
@@ -431,12 +462,18 @@ pub struct Request<'a> {
     pub height: u32,
     /// Which entities and block entities are drawn.
     pub entities: EntityPolicy,
+    /// Bodies placed for this frame, and those left out of it.
+    pub stage: Stage<'a>,
     /// Options used in quick mode; ignored in HQ mode.
     pub quick: QuickOptions,
     /// Options used in HQ mode; ignored in quick mode.
     pub hq: HqOptions,
     /// The sky and daylight.
     pub sky: Sky,
+    /// The biome whose environment attributes the frame's sky, light and fog take, in place
+    /// of the one the camera stands in. It is read from the jar and the resource packs, a
+    /// data pack given as one of them included.
+    pub sky_biome: Option<&'a str>,
 }
 
 /// A drawn frame.
@@ -457,7 +494,7 @@ pub struct Rendered {
     pub timings: Vec<(&'static str, f64)>,
     /// Chunks of the rectangle that exist in the save and were loaded.
     pub chunks_loaded: usize,
-    /// Entities handed to the scene (stored ones plus players).
+    /// Entities handed to the scene: stored ones, players and the stage's bodies.
     pub entities_loaded: usize,
     /// Block entities found in the loaded chunks.
     pub block_entities_loaded: usize,
@@ -465,6 +502,11 @@ pub struct Rendered {
     pub entity_stats: EntityStats,
     /// What happened to each block-entity kind.
     pub block_entity_stats: BlockEntityStats,
+    /// Textures the scene holds as the magenta and black missing texture, by location,
+    /// sorted: no layer has them, or their file cannot be read. Empty in a whole picture.
+    pub missing_textures: Vec<String>,
+    /// Block states drawn as the missing cube because no model was found, sorted.
+    pub missing_models: Vec<String>,
 }
 
 /// A request [`render()`] refuses before drawing. Returned inside the
@@ -594,8 +636,15 @@ pub fn render(req: &Request) -> Result<Rendered> {
                 yaw: p.yaw,
                 pitch: p.pitch,
                 nbt,
+                posture: Default::default(),
             });
         }
+    }
+    if let Some(hidden) = req.stage.hidden {
+        entities.retain(|e| !hidden(e));
+    }
+    if policy.entities {
+        entities.extend_from_slice(req.stage.bodies);
     }
     log::info!(
         "loaded {} chunks, {} entities",
@@ -613,6 +662,7 @@ pub fn render(req: &Request) -> Result<Rendered> {
         entities: policy.entities,
         unknown_entities_as_boxes: policy.unknown == UnknownEntities::Box,
         block_entities: policy.block_entities,
+        candle_flames: policy.candle_flames,
         eye: Some([cam.pos.x, cam.pos.y, cam.pos.z]),
         view: Some([cam.yaw, cam.pitch]),
         // The path tracer reads level 0 only: it gets the unpadded atlas.
@@ -653,12 +703,15 @@ pub fn render(req: &Request) -> Result<Rendered> {
     };
     // The environment attributes at the camera: the sky's colours and the sun's,
     // moon's and stars' angles for the day time.
-    let biome = scene.registry.biomes[scene.volume.biome(
-        cam.pos.x.floor() as i32,
-        cam.pos.y.floor() as i32,
-        cam.pos.z.floor() as i32,
-    ) as usize]
-        .clone();
+    let biome = match req.sky_biome {
+        Some(b) => assets::source::norm_loc(b),
+        None => scene.registry.biomes[scene.volume.biome(
+            cam.pos.x.floor() as i32,
+            cam.pos.y.floor() as i32,
+            cam.pos.z.floor() as i32,
+        ) as usize]
+            .clone(),
+    };
     let dimension = match world.dimension {
         Dimension::Overworld => "minecraft:overworld",
         Dimension::Nether => "minecraft:the_nether",
@@ -809,6 +862,36 @@ pub fn render(req: &Request) -> Result<Rendered> {
                 let y = water_plane_height(level) - scene.origin[1] as f64;
                 params.water_plane = [y as f32, 1.0, 0.0, 0.0];
             }
+            let clouds = match (req.hq.clouds, env.as_ref()) {
+                (Some(ticks), Some(e)) => air::Clouds::new(&store, e, cam.pos, ticks),
+                _ => None,
+            };
+            let lens_size = match clouds {
+                Some(_) => air::CLOUD_LENS_MAP,
+                None => sky::LENS_MAP,
+            };
+            // Chunky's sky, as the kernel reads it through its cache.
+            let chunky_params = params;
+            let cache = sky::sky_cache(&chunky_params);
+            let chunky_view = lumenwright_kernel::SceneView {
+                params: &chunky_params,
+                grid: &[],
+                models: &[],
+                quads: &[],
+                atlas: &[],
+                emitters: &[],
+                emitter_grid: &[],
+                sky: &cache,
+            };
+            let chunky = |d: Vec3| {
+                let c = lumenwright_kernel::integrator::sky_radiance(
+                    &chunky_view,
+                    lumenwright_kernel::math::v3(d.x, d.y, d.z),
+                );
+                Vec3::new(c.x, c.y, c.z)
+            };
+            // The game's sky with nothing drawn in it, for the fog's colour.
+            let mut plain_sky: Option<QuickSky> = None;
             let sky_buffer = if weight >= 1.0 {
                 let d = chunky_sky.sun_dir;
                 log::info!(
@@ -821,7 +904,26 @@ pub fn render(req: &Request) -> Result<Rendered> {
                     d.y.clamp(-1.0, 1.0).asin(),
                     d.z.atan2(d.x)
                 );
-                sky::sky_cache(&params)
+                if let Some(c) = &clouds {
+                    // The same sky in the maps the clouds are drawn into.
+                    let [lw, lh] = lens_size;
+                    let [gw, gh] = sky::LIGHT_MAP;
+                    let mut maps = sky::GameSkyMaps {
+                        buffer: vec![0.0; ((lw * lh + gw * gh) * 3) as usize],
+                        sizes: [lw as f32, lh as f32, gw as f32, gh as f32],
+                        light: Vec3::ZERO,
+                        mean: Vec3::ZERO,
+                        scale: 1.0,
+                        veil: Vec3::ZERO,
+                    };
+                    sky::blend_chunky_sky(&mut maps, 1.0, chunky);
+                    c.draw(&mut maps.buffer[..(lw * lh * 3) as usize], lw, lh);
+                    params.sky_map = maps.sizes;
+                    params.misc_f[2] = 0.0;
+                    maps.buffer
+                } else {
+                    cache.clone()
+                }
             } else {
                 let e = env.as_ref().expect("checked above");
                 let rect = |loc: &str| {
@@ -853,9 +955,11 @@ pub fn render(req: &Request) -> Result<Rendered> {
                     star_brightness: 0.0,
                     ..desc
                 };
-                let mut maps = sky::game_sky_maps(
+                let plain = QuickSky::new(&rays, req.width, req.height, &bare);
+                let mut maps = sky::game_sky_maps_at(
+                    lens_size,
                     &QuickSky::new(&rays, req.width, req.height, &desc),
-                    &QuickSky::new(&rays, req.width, req.height, &bare),
+                    &plain,
                     e.sky_light_factor,
                     rgb(e.sky_light_color),
                     &scene.atlas.pixels,
@@ -888,27 +992,11 @@ pub fn render(req: &Request) -> Result<Rendered> {
                         None => "not drawn".to_string(),
                     }
                 );
+                plain_sky = Some(plain);
                 if weight > 0.0 {
-                    // Chunky's sky, as the kernel reads it through its cache, weighted into
-                    // both maps; Chunky's sun lights and is drawn at the same weight.
-                    let cache = sky::sky_cache(&params);
-                    let view = lumenwright_kernel::SceneView {
-                        params: &params,
-                        grid: &[],
-                        models: &[],
-                        quads: &[],
-                        atlas: &[],
-                        emitters: &[],
-                        emitter_grid: &[],
-                        sky: &cache,
-                    };
-                    sky::blend_chunky_sky(&mut maps, weight, |d| {
-                        let c = lumenwright_kernel::integrator::sky_radiance(
-                            &view,
-                            lumenwright_kernel::math::v3(d.x, d.y, d.z),
-                        );
-                        Vec3::new(c.x, c.y, c.z)
-                    });
+                    // Chunky's sky, weighted into both maps; Chunky's sun lights and is
+                    // drawn at the same weight.
+                    sky::blend_chunky_sky(&mut maps, weight, chunky);
                     for c in &mut params.sun_color[..3] {
                         *c *= weight;
                     }
@@ -917,6 +1005,10 @@ pub fn render(req: &Request) -> Result<Rendered> {
                     params.sun_color = [0.0, 0.0, 0.0, params.sun_color[3]];
                     // The lens's map draws the client's sun; Chunky's is not drawn.
                     params.sun_sprite = [0.0; 4];
+                }
+                if let Some(c) = &clouds {
+                    let [lw, lh] = lens_size;
+                    c.draw(&mut maps.buffer[..(lw * lh * 3) as usize], lw, lh);
                 }
                 params.sky_map = maps.sizes;
                 params.misc_f[2] = 0.0;
@@ -933,8 +1025,21 @@ pub fn render(req: &Request) -> Result<Rendered> {
             let progress = |done: u32, total: u32| {
                 log::debug!("{done}/{total} ({:.1?})", started.elapsed());
             };
-            let hdr = be.render_hq(&frame, &progress)?;
+            let mut hdr = be.render_hq(&frame, &progress)?;
             lap("render", &mut t);
+            if req.hq.fog {
+                let range = env
+                    .as_ref()
+                    .map_or((0.0, 1024.0), |e| (e.fog_start, e.fog_end));
+                air::lay_fog(&mut hdr, &frame.view(), range, |d| {
+                    let game = plain_sky.as_ref().map_or(Vec3::ZERO, |s| {
+                        s.background(d, &scene.atlas.pixels, scene.atlas.width, sky::star_table())
+                            .powf(lumenwright_kernel::math::GAMMA)
+                    });
+                    chunky(d) * weight + game * (1.0 - weight)
+                });
+                lap("fog", &mut t);
+            }
             let px = match req.hq.tonemap {
                 Some(op) => post::tonemap(&hdr, req.hq.exposure, op),
                 // Each look's own curve, mixed in display values by the day weight.
@@ -949,6 +1054,13 @@ pub fn render(req: &Request) -> Result<Rendered> {
             (px, Some(hdr))
         }
     };
+    let missing_textures = scene.atlas.missing();
+    for t in &missing_textures {
+        log::warn!("texture {t} was not found: it is drawn as the missing texture");
+    }
+    for m in &scene.missing_models {
+        log::warn!("no model for {m}: it is drawn as the missing cube");
+    }
     Ok(Rendered {
         width: req.width,
         height: req.height,
@@ -962,6 +1074,8 @@ pub fn render(req: &Request) -> Result<Rendered> {
         block_entities_loaded: block_entities.len(),
         entity_stats: scene.entity_stats.clone(),
         block_entity_stats: scene.block_entity_stats.clone(),
+        missing_textures,
+        missing_models: scene.missing_models.clone(),
     })
 }
 
@@ -1183,7 +1297,8 @@ pub fn hq_params(
             emitter_intensity,
             1e-3,
             sky::SKY_CACHE_RESOLUTION as f32,
-            0.0,
+            // 0 is the kernel's word for "not stated".
+            o.emitter_face.map_or(0.0, |f| f.max(1e-6)),
         ],
         grid_dims: [
             hq.dims[0],
@@ -1282,6 +1397,9 @@ mod tests {
             sky_light_factor: 1.0,
             sky_light_color: 0xFFFF_FFFF,
             skybox: assets::environment::Skybox::Overworld,
+            cloud_color: 0,
+            cloud_height: 192.33,
+            cloud_fog_end: 1024.0,
         };
         let sky = Sky::Vanilla {
             time: Some(6000),

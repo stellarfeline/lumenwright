@@ -4,6 +4,7 @@
 pub mod block_entities;
 pub mod camera;
 pub mod entities;
+pub mod flames;
 pub mod items;
 pub mod mesh;
 pub mod text;
@@ -186,6 +187,9 @@ pub struct EntityLight {
     /// The least block light the quad is lit at, whatever the cell holds: what a
     /// renderer's `getBlockLightLevel` gives a body that glows (the glow squid's 15).
     pub block_light: u8,
+    /// The sky and block light the quad is drawn at in place of its cell's: a display
+    /// entity's `brightness`.
+    pub fixed: Option<[u8; 2]>,
 }
 
 impl EntityLight {
@@ -196,6 +200,7 @@ impl EntityLight {
             shade: true,
             full_bright: false,
             block_light: 0,
+            fixed: None,
         }
     }
 }
@@ -208,6 +213,8 @@ pub struct BuildOptions {
     pub unknown_entities_as_boxes: bool,
     /// Draw block entities whose look is Java code (signs, chests, banners...).
     pub block_entities: bool,
+    /// Draw the flames of lit candles, when the view is known.
+    pub candle_flames: bool,
     /// Camera position in world coordinates, when known.
     pub eye: Option<[f64; 3]>,
     /// Camera yaw and pitch in degrees (Minecraft's convention), when known:
@@ -237,10 +244,15 @@ pub struct Scene {
     pub entity_quads: Vec<Quad>,
     /// How each entity quad is lit in quick mode.
     pub entity_quad_light: Vec<EntityLight>,
+    /// Ranges of `entity_quads` that are one emitter each in HQ mode (a displayed
+    /// lantern), as an emitting block is.
+    pub entity_emitters: Vec<std::ops::Range<usize>>,
     /// Per-kind counts of the entities drawn, drawn as boxes, or skipped.
     pub entity_stats: entities::EntityStats,
     /// Per-kind counts of the block entities drawn or skipped.
     pub block_entity_stats: block_entities::BlockEntityStats,
+    /// Block states drawn as the missing cube because no model of theirs was found, sorted.
+    pub missing_models: Vec<String>,
     /// Text display geometry in scene coordinates (drawn and lit apart from
     /// `entity_quads`: one-sided, and see-through ones over everything).
     pub text_quads: Vec<entities::text_display::TextQuad>,
@@ -286,6 +298,7 @@ impl Scene {
             registry.intern(&s);
         }
         let mut bakery = ModelBakery::new(store);
+        let mut missing_models = std::collections::BTreeSet::new();
         let mut infos: Vec<BlockInfo> = Vec::with_capacity(registry.states.len());
         for s in &registry.states {
             let invisible =
@@ -306,7 +319,7 @@ impl Scene {
             } else {
                 let m = bakery.models_for_state(s);
                 if m.missing {
-                    log::debug!("no model for {s}");
+                    missing_models.insert(s.to_string());
                 }
                 m
             };
@@ -351,6 +364,9 @@ impl Scene {
         let mut item_bakery = items::ItemBakery::new(store);
         if opts.entities {
             entities::register_item_textures(&mut item_bakery, entity_list, &mut ab);
+        }
+        if opts.candle_flames {
+            ab.add(flames::TEXTURE);
         }
         let origin = volume.min_block();
         let mut be_plan = block_entities::plan(
@@ -404,8 +420,10 @@ impl Scene {
             biomes,
             entity_quads: Vec::new(),
             entity_quad_light: Vec::new(),
+            entity_emitters: Vec::new(),
             entity_stats: Default::default(),
             block_entity_stats: be_plan.stats.clone(),
+            missing_models: missing_models.into_iter().collect(),
             text_quads: Vec::new(),
         };
         if opts.entities {
@@ -424,6 +442,9 @@ impl Scene {
         }
         if !text_plan.is_empty() {
             entities::text_display::build_quads(&mut scene, &text_plan);
+        }
+        if let (true, Some(view)) = (opts.candle_flames, opts.view) {
+            flames::build(&mut scene, view);
         }
         log::info!(
             "scene: {} block states, {} baked models, {} entity quads ({:.2?})",

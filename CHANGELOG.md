@@ -4,6 +4,68 @@ All notable changes to Lumenwright are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [0.5.0] - 2026-12-29
+
+A program can now stage a picture: place bodies in it that the save does not hold, catch
+them in the middle of a movement, and choose the air the picture is taken in.
+
+### Breaking
+
+Several public structs have new fields. A program that names every field of one has to add
+them. The value given here asks for nothing new, so a frame changes only by the fixes below.
+
+- `Request`: `stage` (`Stage::default()`) and `sky_biome` (`None`).
+- `world::Entity`: `posture` (`Posture::default()`).
+- `HqOptions`: `clouds` (`None`), `fog` (`false`) and `emitter_face` (`None`). A program that
+  ends the struct with `..HqOptions::default()` changes nothing.
+- `EntityPolicy`: `candle_flames` (`false`). `..EntityPolicy::default()` changes nothing.
+- `assets::items::ItemStack`: `in_use` (`None`).
+- `Rendered`, `scene::Scene`, `scene::EntityLight` and `assets::environment::EnvironmentState`
+  have new fields too. Only a program that builds one itself has to name them.
+
+### Added
+
+- `Request.stage` (`Stage`): bodies placed for one picture, and a test for the saved ones left
+  out of it. The save is never written. `world::Entity::from_nbt` makes a body from a compound
+  as `/summon` takes it.
+- `world::Posture`: the moment a body is caught in. Riding, the head's yaw, a walk, a blow, an
+  item in use, aggressive, dying. `Joint` turns, moves or hides one part of the model by name,
+  and `EntityModels::part_names` lists a kind's parts. Humanoids and quadrupeds are posed as
+  the client poses them.
+- `Request.sky_biome`: a frame takes the sky, light and fog of a stated biome, one of a data
+  pack included.
+- `HqOptions.clouds` and `HqOptions.fog`: the client's fancy clouds and its environmental fog
+  in HQ mode, off by default. [docs/limitations.md](docs/limitations.md) states where they
+  differ from the client's.
+- `HqOptions.emitter_face`: how bright the lens sees an emitter's own face, apart from the
+  light it casts.
+- `EntityPolicy.candle_flames`: the flame over every lit candle, which the client draws as a
+  particle. Off by default.
+- `Rendered.missing_textures` and `Rendered.missing_models` name everything drawn as the
+  magenta and black missing texture. Each is also logged as a warning.
+- Drawn now, and not before: beds, the trident in a hand, the drowned's outer layer, the
+  clothes of villagers and zombie villagers (type, profession and level badge), and mob and
+  player heads as items (worn, held, framed and dropped).
+- `using_item`, `use_duration` and `crossbow/pull` are read in item definitions.
+
+### Fixed
+
+These change what a frame shows with no change in the calling program.
+
+- Players and mannequins with a slim skin have slim arms.
+- An avatar holding an item bends its arm and carries a spear levelled, as in the client.
+- A passenger sits.
+- A body's head turns with its pitch, and a mannequin's `pose`, `hidden_layers` and
+  `main_hand`, and the `scale` attribute, are read.
+- Quick mode lights a body by the cell its eyes are in, as the client does, so one seated on a
+  stair is no longer black.
+- A display is lit by the cell its entity stands in, not the one its transformation moves it
+  to, and by its `brightness` when it has one. Text displays are included.
+- In HQ mode a block display whose block emits light is an emitter.
+- A mannequin or player whose skin is in no resource layer is drawn with the missing texture,
+  as in the client, and no longer with the default skin.
+- Textures under `textures/particle/` are read.
+
 ## [0.4.1] - 2026-11-13
 
 ### Changed
