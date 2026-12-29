@@ -4,6 +4,7 @@
 pub mod block_entities;
 pub mod camera;
 pub mod entities;
+pub mod flames;
 pub mod items;
 pub mod mesh;
 pub mod text;
@@ -212,6 +213,8 @@ pub struct BuildOptions {
     pub unknown_entities_as_boxes: bool,
     /// Draw block entities whose look is Java code (signs, chests, banners...).
     pub block_entities: bool,
+    /// Draw the flames of lit candles, when the view is known.
+    pub candle_flames: bool,
     /// Camera position in world coordinates, when known.
     pub eye: Option<[f64; 3]>,
     /// Camera yaw and pitch in degrees (Minecraft's convention), when known:
@@ -359,6 +362,9 @@ impl Scene {
         if opts.entities {
             entities::register_item_textures(&mut item_bakery, entity_list, &mut ab);
         }
+        if opts.candle_flames {
+            ab.add(flames::TEXTURE);
+        }
         let origin = volume.min_block();
         let mut be_plan = block_entities::plan(
             &block_entities::PlanContext {
@@ -432,6 +438,9 @@ impl Scene {
         }
         if !text_plan.is_empty() {
             entities::text_display::build_quads(&mut scene, &text_plan);
+        }
+        if let (true, Some(view)) = (opts.candle_flames, opts.view) {
+            flames::build(&mut scene, view);
         }
         log::info!(
             "scene: {} block states, {} baked models, {} entity quads ({:.2?})",

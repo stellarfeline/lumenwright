@@ -119,8 +119,8 @@ pub fn light_emission(s: &BlockState) -> u8 {
 /// getDefaultMaterialProperties` at chunky-dev/chunky 156e2bb), entry for entry, with
 /// its keys as Chunky has them: `minecraft:magma` names no block since 1.13, so a
 /// magma block emits nothing, as in Chunky. Candles and the `light` block are not
-/// emitters here: Chunky draws a candle's flames as particles that Lumenwright does not
-/// draw, and a `light` block has no faces.
+/// emitters here: Chunky draws a candle's flames as particles, which Lumenwright draws only
+/// when asked ([`crate::scene::flames`]), and a `light` block has no faces.
 pub fn emittance(s: &BlockState) -> f32 {
     let n = name(s);
     let lit = s.prop("lit") == Some("true");

@@ -81,6 +81,9 @@ pub struct EntityPolicy {
     pub block_entities: bool,
     /// Also draw the players of `level.dat` and `playerdata` (needs `entities`).
     pub players: bool,
+    /// Draw the flame over every lit candle. The client's flames are particles, which no
+    /// save holds; these stand where and as large as its particles are born.
+    pub candle_flames: bool,
 }
 
 impl Default for EntityPolicy {
@@ -90,6 +93,7 @@ impl Default for EntityPolicy {
             unknown: UnknownEntities::Box,
             block_entities: true,
             players: false,
+            candle_flames: false,
         }
     }
 }
@@ -653,6 +657,7 @@ pub fn render(req: &Request) -> Result<Rendered> {
         entities: policy.entities,
         unknown_entities_as_boxes: policy.unknown == UnknownEntities::Box,
         block_entities: policy.block_entities,
+        candle_flames: policy.candle_flames,
         eye: Some([cam.pos.x, cam.pos.y, cam.pos.z]),
         view: Some([cam.yaw, cam.pitch]),
         // The path tracer reads level 0 only: it gets the unpadded atlas.

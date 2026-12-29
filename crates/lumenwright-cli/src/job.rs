@@ -289,6 +289,7 @@ pub fn run(a: &RenderArgs) -> Result<RenderReport> {
             unknown: a.unknown_entities.into(),
             block_entities: !a.no_block_entities,
             players: a.players,
+            candle_flames: false,
         },
         quick: QuickOptions {
             ssaa: a.ssaa,

@@ -777,3 +777,48 @@ fn a_stated_look_keeps_an_emitter_from_burning_out() {
         assert!((a - b).abs() < 2.0, "{:?} {:?}", lit(&kept), lit(&gpu));
     }
 }
+
+/// A lit candle has its flame when the caller asks for one, and an unlit one has none.
+#[test]
+fn a_lit_candle_has_a_flame_when_asked_for() {
+    let jar = require_jar!();
+    let dir = tmp("candle-flames");
+    let draw = |lit: &str, flames: bool, mode: Mode| {
+        let mut w = fixture::FixtureWorld::new();
+        let candle = |props: &[(&str, &str)]| lumenwright::world::BlockState {
+            name: "minecraft:candle".into(),
+            properties: props
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
+        };
+        w.set(0, 64, 0, candle(&[("candles", "1"), ("lit", lit)]));
+        let world = dir.join(format!("world-{lit}-{flames}-{mode:?}"));
+        w.write(&world).unwrap();
+        let mut req = stage_request(&world, &jar, mode);
+        req.camera.pos = DVec3::new(0.5, 64.5, 1.5);
+        req.camera.pitch = 0.0;
+        req.entities.candle_flames = flames;
+        req.sky = Sky::Vanilla {
+            time: Some(18000),
+            sun_dir: None,
+            hq: HqSkyModel::default(),
+        };
+        lumenwright::render(&req).unwrap()
+    };
+    // Around the wick, half a block up in the middle of the frame.
+    let wick = |f: &lumenwright::Rendered| mean(f, 92..100, 50..58);
+    for mode in [Mode::Quick, Mode::Hq] {
+        let (bare, lit) = (draw("true", false, mode), draw("true", true, mode));
+        assert!(
+            wick(&lit)[0] > wick(&bare)[0] + 60.0,
+            "{mode:?}: {:?} {:?}",
+            wick(&bare),
+            wick(&lit)
+        );
+        assert_eq!(
+            draw("false", true, mode).rgba,
+            draw("false", false, mode).rgba
+        );
+    }
+}

@@ -60,7 +60,11 @@ See [docs/SCOPE.md §3](SCOPE.md). The main gaps:
   The lens sees an emitter at the strength of the light it emits, which burns its texture
   out at night and shows a dim block such as glow lichen white; `HqOptions.emitter_face`
   states how bright it looks instead, and is off by default.
-* Not yet ported from Chunky: biome blending, candle and campfire flame particles, its
+* Particles are not drawn. A campfire's fire is in its block model; a candle's flame is a
+  particle, drawn over each lit wick only when `EntityPolicy.candle_flames` asks for it, at
+  the size and place the client's particle is born, without its drift and shrinking. In HQ
+  mode it emits by its own small face, which is less light than the game gives a candle.
+* Not yet ported from Chunky: biome blending, its candle and campfire flame particles, its
   fancier translucency, water shading, metals and its Nishita sky
   ([docs/research/chunky-parity.md](research/chunky-parity.md)).
 * Chunky has no time of day. Under `--sky chunky` HQ mode keeps Chunky's sky while any part
