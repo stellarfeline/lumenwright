@@ -26,6 +26,8 @@ See [docs/SCOPE.md §3](SCOPE.md). The main gaps:
   transcribed: a spear's charge, the details of elytra flight, a skeleton's melee swing,
   piglins' poses, the spyglass, horn and brush, the bed under a sleeper, and the red tint of
   a hurt body.
+* A body's eyes, where quick mode reads its light, are taken at the default 0.85 of its
+  height; kinds that state another eye height are read at that default too.
 * The enchantment glint and the outline of a `Glowing` entity are not drawn.
 * A display's `brightness` lights it in quick mode, as in the game. HQ mode lights it by the
   scene, as it lights every body; a displayed block that emits light (a lantern, a sea

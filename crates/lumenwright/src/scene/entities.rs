@@ -1004,7 +1004,7 @@ pub fn build_entity_quads(
             };
             let mut drew = false;
             let tall = def.hitbox[1] * scale * posture::body_scale(e);
-            let mut light = light_at(rel + Vec3::new(0.0, tall * 0.5, 0.0));
+            let mut light = light_at(eyes(rel, tall));
             light.block_light = def.block_light;
             if !invisible {
                 for part in &def.parts {
@@ -1566,6 +1566,13 @@ fn fill_lights(quads: &[Quad], lights: &mut Vec<EntityLight>, light: EntityLight
     lights.extend(std::iter::repeat_n(light, n));
 }
 
+/// Where a body takes its light: its eyes (`Entity.getLightProbePosition`), at
+/// `EntityDimensions`' default 0.85 of its height. A seated or half-buried body
+/// has its feet inside a block, where there is no light.
+fn eyes(feet: Vec3, tall: f32) -> Vec3 {
+    feet + Vec3::new(0.0, tall * 0.85, 0.0)
+}
+
 fn light_at(p: Vec3) -> EntityLight {
     let p = p.floor();
     EntityLight::shaded([p.x as i32, p.y as i32, p.z as i32])
@@ -1922,6 +1929,17 @@ mod tests {
         ] {
             assert!(m.models.contains_key(id), "{id}");
         }
+    }
+
+    /// Someone seated on a stair in cell 4 has a position a little under that cell,
+    /// so the middle of the body is still inside the stair.
+    #[test]
+    fn a_seated_body_takes_its_light_at_its_eyes() {
+        let feet = Vec3::new(0.5, 4.0 - 0.17, 0.5);
+        assert_eq!(light_at(feet + Vec3::new(0.0, 0.9, 0.0)).pos, [0, 4, 0]);
+        assert_eq!(light_at(eyes(feet, 1.8)).pos, [0, 5, 0]);
+        // Standing on open floor, the eyes are in the upper cell of the two.
+        assert_eq!(light_at(eyes(Vec3::new(0.5, 4.0, 0.5), 1.8)).pos, [0, 5, 0]);
     }
 
     fn entity(id: &str, yaw: f32, nbt: Vec<(&str, fastnbt::Value)>) -> Entity {

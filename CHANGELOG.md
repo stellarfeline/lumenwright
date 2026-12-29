@@ -35,6 +35,8 @@ All notable changes to Lumenwright are recorded here. The format follows
 - Players and mannequins with a slim skin have slim arms.
 - An avatar holding an item bends its arm, and carries a spear levelled, as the client draws it.
 - A passenger sits.
+- Quick mode lights a body by the cell its eyes are in, as the client does, so one seated on
+  a stair is no longer black.
 - A body's head turns with its pitch, and a mannequin's `pose`, `hidden_layers` and
   `main_hand`, and the `scale` attribute, are read.
 - A display is lit by the cell its entity stands in, not the one its transformation moves it
