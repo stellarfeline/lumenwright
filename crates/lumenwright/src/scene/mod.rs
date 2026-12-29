@@ -251,6 +251,8 @@ pub struct Scene {
     pub entity_stats: entities::EntityStats,
     /// Per-kind counts of the block entities drawn or skipped.
     pub block_entity_stats: block_entities::BlockEntityStats,
+    /// Block states drawn as the missing cube because no model of theirs was found, sorted.
+    pub missing_models: Vec<String>,
     /// Text display geometry in scene coordinates (drawn and lit apart from
     /// `entity_quads`: one-sided, and see-through ones over everything).
     pub text_quads: Vec<entities::text_display::TextQuad>,
@@ -296,6 +298,7 @@ impl Scene {
             registry.intern(&s);
         }
         let mut bakery = ModelBakery::new(store);
+        let mut missing_models = std::collections::BTreeSet::new();
         let mut infos: Vec<BlockInfo> = Vec::with_capacity(registry.states.len());
         for s in &registry.states {
             let invisible =
@@ -316,7 +319,7 @@ impl Scene {
             } else {
                 let m = bakery.models_for_state(s);
                 if m.missing {
-                    log::debug!("no model for {s}");
+                    missing_models.insert(s.to_string());
                 }
                 m
             };
@@ -420,6 +423,7 @@ impl Scene {
             entity_emitters: Vec::new(),
             entity_stats: Default::default(),
             block_entity_stats: be_plan.stats.clone(),
+            missing_models: missing_models.into_iter().collect(),
             text_quads: Vec::new(),
         };
         if opts.entities {

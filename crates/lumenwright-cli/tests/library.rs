@@ -816,9 +816,66 @@ fn a_lit_candle_has_a_flame_when_asked_for() {
             wick(&bare),
             wick(&lit)
         );
+        assert_eq!(lit.missing_textures, Vec::<String>::new());
+        // A flame is yellow; the missing texture is as bright in red and has no green.
+        let w = wick(&lit);
+        assert!(
+            w[1] > w[2] + 20.0,
+            "{mode:?}: not the flame's picture: {w:?}"
+        );
         assert_eq!(
             draw("false", true, mode).rgba,
             draw("false", false, mode).rgba
         );
     }
+}
+
+/// What a frame draws as the missing texture or the missing cube is named in its result,
+/// and a frame that lacks nothing names nothing.
+#[test]
+fn a_frame_names_what_it_could_not_find() {
+    let jar = require_jar!();
+    let dir = tmp("missing-named");
+    let draw = |name: &str, block: &str, skin: &str| {
+        let mut w = fixture::FixtureWorld::new();
+        w.set(
+            0,
+            64,
+            0,
+            lumenwright::world::BlockState {
+                name: block.into(),
+                properties: Default::default(),
+            },
+        );
+        let world = dir.join(name);
+        w.write(&world).unwrap();
+        let body = lumenwright::world::Entity::from_nbt(&std::collections::HashMap::from([
+            (
+                "id".to_string(),
+                fastnbt::Value::String("minecraft:mannequin".into()),
+            ),
+            (
+                "Pos".to_string(),
+                fastnbt::Value::List([1.5, 64.0, 0.5].map(fastnbt::Value::Double).to_vec()),
+            ),
+            (
+                "profile".to_string(),
+                fastnbt::Value::Compound(std::collections::HashMap::from([(
+                    "texture".to_string(),
+                    fastnbt::Value::String(skin.into()),
+                )])),
+            ),
+        ]))
+        .unwrap();
+        let bodies = [body];
+        let mut req = stage_request(&world, &jar, Mode::Quick);
+        req.stage.bodies = &bodies;
+        lumenwright::render(&req).unwrap()
+    };
+    let whole = draw("whole", "minecraft:stone", "entity/player/wide/steve");
+    assert_eq!(whole.missing_textures, Vec::<String>::new());
+    assert_eq!(whole.missing_models, Vec::<String>::new());
+    let lacking = draw("lacking", "nowhere:block", "nowhere:skin");
+    assert_eq!(lacking.missing_textures, ["nowhere:skin"]);
+    assert_eq!(lacking.missing_models, ["nowhere:block"]);
 }

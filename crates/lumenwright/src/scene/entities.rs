@@ -377,7 +377,8 @@ fn entity_texture(def: &ModelDef, e: &Entity, store: &ResourceStore) -> String {
                 return cand;
             }
         }
-        log::debug!("mannequin skin {tex} not found; using the default skin");
+        // As the client does: a skin that is not there is the missing texture, not another skin.
+        return format!("{ns}:{path}");
     }
     default
 }

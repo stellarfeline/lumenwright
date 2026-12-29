@@ -12,7 +12,8 @@
 //! (entities, items, text, the sky) is sampled without mipmaps, as vanilla
 //! samples its other atlases, and is packed below with a 1-texel border.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
+use std::sync::Mutex;
 
 use super::mipmap::{self, MipImage, TextureMeta};
 use super::source::{ResourceStore, split_loc};
@@ -97,6 +98,10 @@ pub struct Atlas {
     /// (see [`Atlas::level_offset`]). Only the rows above `mip_rows >> l` are filled.
     pub mips: Vec<u32>,
     ids: HashMap<String, u32>,
+    /// Registered locations no layer has or whose file cannot be read.
+    unread: BTreeSet<String>,
+    /// Locations asked for and standing as the missing texture: see [`Atlas::missing`].
+    missing: Mutex<BTreeSet<String>>,
 }
 
 impl Atlas {
@@ -117,13 +122,17 @@ impl Atlas {
     /// The sprite for a texture location, or the missing texture's sprite when
     /// `loc` was never added.
     pub fn sprite(&self, loc: &str) -> Sprite {
-        let id = self
-            .ids
-            .get(loc)
-            .or_else(|| self.ids.get(MISSING_TEXTURE))
-            .copied()
-            .unwrap_or(0);
-        self.sprites[id as usize]
+        let id = self.ids.get(loc).copied();
+        if id.is_none() || self.unread.contains(loc) {
+            self.missing.lock().unwrap().insert(loc.to_string());
+        }
+        self.sprites[id.unwrap_or(0) as usize]
+    }
+
+    /// Every location [`Atlas::sprite`] was asked for and gave the missing texture, sorted.
+    /// A location only registered, as one of several a body may wear, is not among them.
+    pub fn missing(&self) -> Vec<String> {
+        self.missing.lock().unwrap().iter().cloned().collect()
     }
 
     /// The sprite id of a texture location, if it was added.
@@ -306,6 +315,7 @@ impl AtlasBuilder {
             .iter()
             .map(|n| self.generated.contains_key(n))
             .collect();
+        let mut unread = BTreeSet::new();
         let images: Vec<Image> = self
             .names
             .iter()
@@ -320,7 +330,7 @@ impl AtlasBuilder {
                     return plain(16, 16, vec![0xFFFF_FFFF; 256]);
                 }
                 load_png(store, n).unwrap_or_else(|| {
-                    log::debug!("missing texture {n}");
+                    unread.insert(n.clone());
                     missing_image()
                 })
             })
@@ -485,6 +495,8 @@ impl AtlasBuilder {
             mip_rows,
             mips,
             ids: self.ids,
+            unread,
+            missing: Mutex::default(),
         }
     }
 }

@@ -23,10 +23,15 @@ All notable changes to Lumenwright are recorded here. The format follows
   particle. Off by default.
 - `HqOptions.emitter_face`: how bright the lens sees an emitter, apart from the light it
   casts. Off by default.
+- `Rendered.missing_textures` and `Rendered.missing_models` name everything drawn as the
+  magenta and black missing texture, and each is logged as a warning.
 - `ItemStack.in_use`: `using_item`, `use_duration` and `crossbow/pull` in item definitions.
 
 ### Fixed
 
+- A mannequin or player whose skin no layer has is drawn with the missing texture, as the
+  client draws it, and no longer with the default skin.
+- Textures under `textures/particle/` are read, so a candle's flame has its picture.
 - Players and mannequins with a slim skin have slim arms.
 - An avatar holding an item bends its arm, and carries a spear levelled, as the client draws it.
 - A passenger sits.

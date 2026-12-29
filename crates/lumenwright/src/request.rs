@@ -502,6 +502,11 @@ pub struct Rendered {
     pub entity_stats: EntityStats,
     /// What happened to each block-entity kind.
     pub block_entity_stats: BlockEntityStats,
+    /// Textures the scene holds as the magenta and black missing texture, by location,
+    /// sorted: no layer has them, or their file cannot be read. Empty in a whole picture.
+    pub missing_textures: Vec<String>,
+    /// Block states drawn as the missing cube because no model was found, sorted.
+    pub missing_models: Vec<String>,
 }
 
 /// A request [`render()`] refuses before drawing. Returned inside the
@@ -1049,6 +1054,13 @@ pub fn render(req: &Request) -> Result<Rendered> {
             (px, Some(hdr))
         }
     };
+    let missing_textures = scene.atlas.missing();
+    for t in &missing_textures {
+        log::warn!("texture {t} was not found: it is drawn as the missing texture");
+    }
+    for m in &scene.missing_models {
+        log::warn!("no model for {m}: it is drawn as the missing cube");
+    }
     Ok(Rendered {
         width: req.width,
         height: req.height,
@@ -1062,6 +1074,8 @@ pub fn render(req: &Request) -> Result<Rendered> {
         block_entities_loaded: block_entities.len(),
         entity_stats: scene.entity_stats.clone(),
         block_entity_stats: scene.block_entity_stats.clone(),
+        missing_textures,
+        missing_models: scene.missing_models.clone(),
     })
 }
 

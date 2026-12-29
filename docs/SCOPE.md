@@ -33,7 +33,8 @@ and `lumenwright-cli`, the `lumenwright` command, which writes it.
   cullface, tintindex, and `shade`.
 * **Special blocks.** Fluid geometry for water and lava (level heights, neighbour face
   culling) is generated in code. Missing models are drawn as the vanilla magenta and black
-  "missing" texture so gaps stay visible.
+  "missing" texture so gaps stay visible, and the result names each missing texture and
+  model (`Rendered.missing_textures`, `missing_models`).
 * **Tints.** Grass, foliage and water colours per biome, using the jar's colormaps and a
   table of biome temperature and downfall. Fixed tints for birch, spruce and lily pad.
 * **Entities.** Every entity listed in `assets/entity_models.json`, posed by `Pos` and

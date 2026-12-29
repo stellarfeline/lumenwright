@@ -75,6 +75,7 @@ let frame = lumenwright::render(&Request {
 })?;
 // frame.rgba: RGBA8, top row first. frame.backend, frame.backend_fallback,
 // frame.timings, frame.entity_stats, frame.block_entity_stats: what was drawn and how.
+// frame.missing_textures, frame.missing_models: what was drawn magenta and black because no layer has it.
 ```
 
 `render` does not look for a jar, use the network, write files or print. When it refuses a
