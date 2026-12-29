@@ -13,7 +13,7 @@ use anyhow::{Context, Result, bail};
 use rayon::prelude::*;
 
 pub use chunk::BlockState;
-pub use entity::Entity;
+pub use entity::{Entity, Joint, Posture, Using};
 pub use level::LevelInfo;
 
 /// Interned block state id. `0` is always air.

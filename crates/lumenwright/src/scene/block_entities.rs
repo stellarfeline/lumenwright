@@ -1,5 +1,5 @@
 //! Block entities whose look vanilla draws in Java code (`BlockEntityRenderer`s):
-//! signs and hanging signs with their text, bells, lectern and enchanting-table
+//! signs and hanging signs with their text, bells, beds, lectern and enchanting-table
 //! books, chests, banners, decorated pots, skulls and heads.
 //!
 //! Geometry is data (`assets/block_entity_models.json`, the same cuboid and box-UV
@@ -233,6 +233,7 @@ pub fn plan(ctx: &PlanContext, list: &[BlockEntity]) -> BlockEntityPlan {
                 plan_sign(ctx, be, state, t, font, lang, &mut out.stats, &mut draws)
             }
             "bell" => plan_bell(state, t, &mut draws),
+            "bed" => plan_bed(state, t, &mut draws),
             "chest" | "trapped_chest" | "ender_chest" | "copper_chest" => {
                 plan_chest(state, t, &mut draws)
             }
@@ -583,6 +584,26 @@ fn plan_bell(state: &BlockState, t: Mat4, draws: &mut Vec<Draw>) -> Option<&'sta
     // BellRenderer draws the body at the block origin; the frame is the JSON model.
     draws.push(model("minecraft:entity/bell/bell_body", "bell", t));
     Some("bell")
+}
+
+/// `BedRenderer.submitPiece`: one half of a bed in its dye's texture, `preparePose`d by the
+/// facing: translate(0, 0.5625, 0) rotX(90), then rotZ(180 + yaw) about the centre.
+fn plan_bed(state: &BlockState, t: Mat4, draws: &mut Vec<Draw>) -> Option<&'static str> {
+    let dye = state.short_name().strip_suffix("_bed")?;
+    let half = match state.prop("part") {
+        Some("head") => "bed_head",
+        _ => "bed_foot",
+    };
+    let yaw = facing_yrot(state.prop("facing").unwrap_or("south"));
+    let centre = Vec3::splat(0.5);
+    let m = t
+        * tr(0.0, 0.5625, 0.0)
+        * Mat4::from_rotation_x(std::f32::consts::FRAC_PI_2)
+        * Mat4::from_translation(centre)
+        * Mat4::from_rotation_z((180.0 + yaw).to_radians())
+        * Mat4::from_translation(-centre);
+    draws.push(model(&format!("minecraft:entity/bed/{dye}"), half, m));
+    Some("bed")
 }
 
 fn plan_chest(state: &BlockState, t: Mat4, draws: &mut Vec<Draw>) -> Option<&'static str> {
@@ -1134,6 +1155,7 @@ pub fn build_quads(scene: &mut Scene, models: &BlockEntityModels, plan: &BlockEn
                         shade: false,
                         full_bright: *full_bright,
                         block_light: 0,
+                        fixed: None,
                     };
                 }
             }

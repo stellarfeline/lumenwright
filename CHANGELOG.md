@@ -4,6 +4,35 @@ All notable changes to Lumenwright are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- `world::Posture` on `Entity`: the moment a body is caught in. Riding, the head's yaw, a
+  walk, a blow, an item in use, aggressive, dying, and `Joint`s that set or hide a model part
+  by name. Humanoids and quadrupeds are posed as the client's `setupAnim` poses them.
+- `Request.stage` (`Stage`): bodies placed for one picture and a test for the saved ones left
+  out of it. `Entity::from_nbt` makes a body from a compound;
+  `EntityModels::part_names` lists a kind's parts.
+- Beds, the trident in a hand, and the drowned's outer layer.
+- `ItemStack.in_use`: `using_item`, `use_duration` and `crossbow/pull` in item definitions.
+
+### Fixed
+
+- Players and mannequins with a slim skin have slim arms.
+- An avatar holding an item bends its arm, and carries a spear levelled, as the client draws it.
+- A passenger sits.
+- A body's head turns with its pitch, and a mannequin's `pose`, `hidden_layers` and
+  `main_hand`, and the `scale` attribute, are read.
+- A display is lit by the cell its entity stands in, not the one its transformation moves it
+  to, and by its `brightness` when it has one, text displays included.
+- In HQ mode a block display whose block emits light is an emitter.
+
+### Changed
+
+- `Entity` has a `posture` field, `Request` a `stage` field and `ItemStack` an `in_use` field:
+  a program that builds one names it, or `Default::default()`.
+
 ## [0.4.1] - 2026-11-13
 
 ### Changed

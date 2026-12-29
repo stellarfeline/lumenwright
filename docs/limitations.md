@@ -5,20 +5,31 @@
 ## Known limitations (v0.1)
 
 See [docs/SCOPE.md §3](SCOPE.md). The main gaps:
-* Beds, shulker boxes and the conduit are not drawn. Chests are drawn closed and bells at
+* Shulker boxes and the conduit are not drawn. Chests are drawn closed and bells at
   rest; sign text is drawn without italic, underline or obfuscation.
-* Items that vanilla draws in Java code are not drawn, the shield excepted: chests, beds,
+* Items that vanilla draws in Java code are not drawn, the shield and the trident excepted: chests, beds,
   banners, heads, shulker boxes, decorated pots, the conduit and copper golem statues. They
   are counted in `items_skipped`. A filled map in a frame shows the map item, not its
   picture; armour trims and the elytra are not drawn.
 * Entity layers drawn: the sheep's fleece and dyed undercoat, the eyes of spiders, cave
   spiders and endermen, the warden's bioluminescence, the happy ghast's harness and the
-  camel's saddle. Not drawn: other second-texture layers (the drowned's, stray's and
-  bogged's outer layers, the phantom's eyes, horse and llama equipment, the wither's
+  camel's saddle, the drowned's outer layer. Not drawn: other second-texture layers (the
+  stray's and bogged's outer layers, the phantom's eyes, horse and llama equipment, the wither's
   armour, the happy ghast's ropes), and the warden's pulsating spots, heart and tendrils,
   whose glow is a quarter strength or nothing at tick 0. Glowing eyes and the glow of the
   allay, glow squid and wither light themselves in quick mode only; HQ mode draws them lit
   by the scene, as Chunky draws entities.
+* A saved entity carries no animation state, so it is drawn at rest; a program can state the
+  moment (`Posture`). Humanoids are posed by `HumanoidModel.setupAnim` for walking, riding,
+  attacking, using an item, crouching, swimming, sleeping and dying; quadrupeds for walking;
+  other kinds take the head's turn where their model has one, and joints set by name. Not
+  transcribed: a spear's charge, the details of elytra flight, a skeleton's melee swing,
+  piglins' poses, the spyglass, horn and brush, the bed under a sleeper, and the red tint of
+  a hurt body.
+* The enchantment glint and the outline of a `Glowing` entity are not drawn.
+* A display's `brightness` lights it in quick mode, as in the game. HQ mode lights it by the
+  scene, as it lights every body; a displayed block that emits light (a lantern, a sea
+  lantern) is an emitter there, though in the game it lights nothing around it.
 * Entities are posed as their models pose them at rest at tick 0 (the ghasts' tentacles
   at the middle of their swing): a parrot stands, an axolotl rests on the ground, a squid
   lies where it is placed. Babies draw their own model where vanilla bakes one that is not

@@ -24,9 +24,17 @@ the build stops and says so; nothing is downloaded. See [Library](#library) for 
 `lumenwright::render(&Request)` draws one frame and returns a `Rendered`. The request names
 every input: the world (a save directory, or a `World` you opened) and the inclusive chunk
 rectangle to load, the client jar and resource packs as paths, the camera, the mode, the
-backend, the size, the quick and HQ options, which entities to draw, and the sky. The sky is
+backend, the size, the quick and HQ options, which entities to draw, the stage, and the sky. The sky is
 either vanilla's at a time of day (`Sky::Vanilla`) or the colours and sun you state
 (`Sky::Stated`).
+
+The stage (`Stage`) holds bodies placed for this picture alone, and a test for the saved ones
+it leaves out; the save is never written. A body is a `world::Entity`, made from a compound
+as `/summon` would take it (`Entity::from_nbt`, with `id`, `Pos` and `Rotation`), and its
+`world::Posture` is the moment it is caught in: riding, the head's yaw, how far through a
+walk or a blow, the item it is using, aggressive, dying. `Posture::joints` sets a part's
+rotation by hand, or hides it; `scene::entities::EntityModels::part_names` lists a kind's
+parts.
 
 A stated sky (`StatedSky::new(quick, hq)`) is drawn as given: quick mode draws your colours
 and sun, HQ mode traces your Chunky sun and sky, and the environment is sampled at the
@@ -59,6 +67,7 @@ let frame = lumenwright::render(&Request {
     width: 1280,
     height: 720,
     entities: EntityPolicy::default(),
+    stage: Stage::default(),
     quick: QuickOptions::default(),
     hq: HqOptions::default(),
     sky: Sky::default(),

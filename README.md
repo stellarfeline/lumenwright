@@ -110,6 +110,7 @@ let frame = lumenwright::render(&Request {
     width: 1280,
     height: 720,
     entities: EntityPolicy::default(),
+    stage: Stage::default(),
     quick: QuickOptions::default(),
     hq: HqOptions::default(),
     sky: Sky::default(),

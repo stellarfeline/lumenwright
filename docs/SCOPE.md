@@ -43,6 +43,9 @@ and `lumenwright-cli`, the `lumenwright` command, which writes it.
   `Variant`). Block displays, paintings, firework rockets and item frames (through their
   vanilla block models and items) are built in code. Players from `level.dat` are optional (`--players`). An unknown entity is
   drawn as a box the size of its hitbox (`--unknown-entities box|skip`).
+* **Postures and the stage.** A body can be drawn at a stated moment (`world::Posture`: a
+  walk, a blow, an item in use, a ride, a death, or parts set by name), and a request can
+  place bodies for the picture alone and leave saved ones out (`Stage`). Library only.
 * **Items.** Dropped items, item frame contents, item displays, the items in the hands and
   on the head of armour stands, mannequins, players and humanoid mobs, and worn armour.
   A stack resolves through the jar's item model definition (`assets/<ns>/items/<id>.json`,
@@ -51,11 +54,11 @@ and `lumenwright-cli`, the `lumenwright` command, which writes it.
   model with elements is baked as a block model and a flat item (`builtin/generated`) is
   extruded as vanilla's `ItemModelGenerator` does; the model's display transform for the
   context poses it. Armour layers come from the jar's `assets/<ns>/equipment/*.json` on the
-  humanoid armour meshes, and the shield is drawn; both are data in
+  humanoid armour meshes, and the shield and the trident are drawn; all are data in
   `assets/item_models.json`. `EntityStats` counts the stacks drawn and not drawn by item id.
 * **Block entities.** Signs and hanging signs with their text (vanilla bitmap font from the
   jar, dye colour, glowing text and outline, `translate` keys from the `en_us` language
-  files of the jar and resource packs), bells, lectern and enchanting-table books,
+  files of the jar and resource packs), bells, beds, lectern and enchanting-table books,
   chests (single, double, trapped, ender, copper), banners with pattern layers, decorated
   pots with sherds, skulls and heads. Geometry is `assets/block_entity_models.json`;
   placement and per-block data come from the chunk's `block_entities`. The quads join the
@@ -81,10 +84,10 @@ and `lumenwright-cli`, the `lumenwright` command, which writes it.
 
 | Deferred | Why | Path forward |
 |----------|-----|--------------|
-| Beds, shulker boxes, the conduit; open chest lids, ringing bells, italic or obfuscated sign text | Not needed yet | Add models to `block_entity_models.json` and a placement in `scene/block_entities.rs` |
+| Shulker boxes, the conduit; open chest lids, ringing bells, italic or obfuscated sign text | Not needed yet | Add models to `block_entity_models.json` and a placement in `scene/block_entities.rs` |
 | Player head skins from the network | Renders read the save and local packs only | A skin given as a resource-pack `texture` in the profile is used |
-| Items vanilla draws in Java code other than the shield (`minecraft:special`: chests, beds, banners, heads, shulker boxes, decorated pots, the conduit, copper golem statues); a filled map's picture; armour trims and the elytra | Each is a Java model or needs data beyond the item (the save's map data) | Models in `item_models.json`, as the shield is; the skull and chest models already exist in `block_entity_models.json` |
-| Clouds, rain and snow, mob animation, player skins from the network | Not needed for the core scene | Incremental |
+| Items vanilla draws in Java code other than the shield and the trident (`minecraft:special`: chests, beds, banners, heads, shulker boxes, decorated pots, the conduit, copper golem statues); a filled map's picture; armour trims and the elytra | Each is a Java model or needs data beyond the item (the save's map data) | Models in `item_models.json`, as the shield is; the skull and chest models already exist in `block_entity_models.json` |
+| Clouds, rain and snow, keyframe mob animations, player skins from the network | Not needed for the core scene | Incremental |
 | Biome blending in quick mode; the End's sky box and the below-horizon dark disc in the quick sky; the 1.21.11 sky-light attributes in the quick lightmap | Cosmetic | Incremental |
 | Denoising (Chunky uses an OIDN plugin) | External dependency | Optional `oidn` feature |
 | Chunky's fog, its Nishita sky, biome blending, its water shading, fancier translucency and metals | Not in the benchmark frame the port was measured on | Port each from Chunky as its Preetham sky and emitters were |
@@ -170,9 +173,9 @@ and `lumenwright-cli`, the `lumenwright` command, which writes it.
 
 Follow-ups, in priority order:
 1. Run the Vulkan/DX12 parity tests on a Linux or Windows machine with an NVIDIA GPU.
-2. Entity layers with a second texture still missing: the drowned's, stray's and bogged's
+2. Entity layers with a second texture still missing: the stray's and bogged's
    outer layers, the phantom's eyes, horse and llama equipment, the wither's armour.
-3. Remaining block-entity models: beds, shulker boxes, the conduit.
+3. Remaining block-entity models: shulker boxes, the conduit.
 4. The Chunky components not yet ported (docs/research/chunky-parity.md), each against a frame that shows it.
 5. Item rendering for item frames and item displays.
 6. A stress test on a dense, full-height natural world. The real saves tested are a flat test world and The Treehouse Camp, whose terrain is placed by the map's datapack over a void world, not grown by world generation.

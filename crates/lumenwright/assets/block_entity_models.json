@@ -2061,6 +2061,200 @@
      ]
     }
    ]
+  },
+  "bed_head": {
+   "source": "net.minecraft.client.renderer.blockentity.BedRenderer#createHeadLayer",
+   "texture_size": [
+    64,
+    64
+   ],
+   "parts": [
+    {
+     "name": "main",
+     "pivot": [
+      0,
+      0,
+      0
+     ],
+     "cubes": [
+      {
+       "uv": [
+        0,
+        0
+       ],
+       "origin": [
+        0,
+        0,
+        0
+       ],
+       "size": [
+        16,
+        16,
+        6
+       ]
+      }
+     ]
+    },
+    {
+     "name": "left_leg",
+     "pivot": [
+      0,
+      0,
+      0
+     ],
+     "rotation": [
+      1.5707964,
+      0,
+      1.5707964
+     ],
+     "cubes": [
+      {
+       "uv": [
+        50,
+        6
+       ],
+       "origin": [
+        0,
+        6,
+        0
+       ],
+       "size": [
+        3,
+        3,
+        3
+       ]
+      }
+     ]
+    },
+    {
+     "name": "right_leg",
+     "pivot": [
+      0,
+      0,
+      0
+     ],
+     "rotation": [
+      1.5707964,
+      0,
+      3.1415927
+     ],
+     "cubes": [
+      {
+       "uv": [
+        50,
+        18
+       ],
+       "origin": [
+        -16,
+        6,
+        0
+       ],
+       "size": [
+        3,
+        3,
+        3
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  "bed_foot": {
+   "source": "net.minecraft.client.renderer.blockentity.BedRenderer#createFootLayer",
+   "texture_size": [
+    64,
+    64
+   ],
+   "parts": [
+    {
+     "name": "main",
+     "pivot": [
+      0,
+      0,
+      0
+     ],
+     "cubes": [
+      {
+       "uv": [
+        0,
+        22
+       ],
+       "origin": [
+        0,
+        0,
+        0
+       ],
+       "size": [
+        16,
+        16,
+        6
+       ]
+      }
+     ]
+    },
+    {
+     "name": "left_leg",
+     "pivot": [
+      0,
+      0,
+      0
+     ],
+     "rotation": [
+      1.5707964,
+      0,
+      0
+     ],
+     "cubes": [
+      {
+       "uv": [
+        50,
+        0
+       ],
+       "origin": [
+        0,
+        6,
+        -16
+       ],
+       "size": [
+        3,
+        3,
+        3
+       ]
+      }
+     ]
+    },
+    {
+     "name": "right_leg",
+     "pivot": [
+      0,
+      0,
+      0
+     ],
+     "rotation": [
+      1.5707964,
+      0,
+      4.712389
+     ],
+     "cubes": [
+      {
+       "uv": [
+        50,
+        12
+       ],
+       "origin": [
+        -16,
+        6,
+        -16
+       ],
+       "size": [
+        3,
+        3,
+        3
+       ]
+      }
+     ]
+    }
+   ]
   }
  }
 }

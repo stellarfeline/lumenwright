@@ -870,6 +870,149 @@
      ]
     }
    ]
+  },
+  "minecraft:trident": {
+   "source": "net.minecraft.client.model.object.projectile.TridentModel#createLayer",
+   "texture": "minecraft:entity/trident",
+   "texture_size": [
+    32,
+    32
+   ],
+   "parts": [
+    {
+     "name": "pole",
+     "pivot": [
+      0,
+      0,
+      0
+     ],
+     "cubes": [
+      {
+       "uv": [
+        0,
+        6
+       ],
+       "origin": [
+        -0.5,
+        2,
+        -0.5
+       ],
+       "size": [
+        1,
+        25,
+        1
+       ]
+      }
+     ],
+     "children": [
+      {
+       "name": "base",
+       "pivot": [
+        0,
+        0,
+        0
+       ],
+       "cubes": [
+        {
+         "uv": [
+          4,
+          0
+         ],
+         "origin": [
+          -1.5,
+          0,
+          -0.5
+         ],
+         "size": [
+          3,
+          2,
+          1
+         ]
+        }
+       ]
+      },
+      {
+       "name": "left_spike",
+       "pivot": [
+        0,
+        0,
+        0
+       ],
+       "cubes": [
+        {
+         "uv": [
+          4,
+          3
+         ],
+         "origin": [
+          -2.5,
+          -3,
+          -0.5
+         ],
+         "size": [
+          1,
+          4,
+          1
+         ]
+        }
+       ]
+      },
+      {
+       "name": "middle_spike",
+       "pivot": [
+        0,
+        0,
+        0
+       ],
+       "cubes": [
+        {
+         "uv": [
+          0,
+          0
+         ],
+         "origin": [
+          -0.5,
+          -4,
+          -0.5
+         ],
+         "size": [
+          1,
+          4,
+          1
+         ]
+        }
+       ]
+      },
+      {
+       "name": "right_spike",
+       "pivot": [
+        0,
+        0,
+        0
+       ],
+       "cubes": [
+        {
+         "uv": [
+          4,
+          3
+         ],
+         "origin": [
+          1.5,
+          -3,
+          -0.5
+         ],
+         "size": [
+          1,
+          4,
+          1
+         ],
+         "mirror": true
+        }
+       ]
+      }
+     ]
+    }
+   ]
   }
  }
 }

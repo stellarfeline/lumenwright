@@ -48,7 +48,7 @@
 //! use lumenwright::scene::camera::Camera;
 //! use lumenwright::world::Dimension;
 //! use lumenwright::{
-//!     ChunkRect, EntityPolicy, HqOptions, QuickOptions, Request, Sky, WorldSource,
+//!     ChunkRect, EntityPolicy, HqOptions, QuickOptions, Request, Sky, Stage, WorldSource,
 //! };
 //!
 //! # fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
@@ -65,6 +65,7 @@
 //!     width: 1280,
 //!     height: 720,
 //!     entities: EntityPolicy::default(),
+//!     stage: Stage::default(),
 //!     quick: QuickOptions::default(),
 //!     hq: HqOptions::default(),
 //!     sky: Sky::default(),
@@ -112,6 +113,6 @@ pub mod world;
 
 pub use request::{
     ChunkRect, EmitterSampling, EntityPolicy, HqOptions, HqSkyModel, QuickOptions, QuickSkyColours,
-    Rendered, Request, RequestError, Sky, SkyLook, StatedSky, StatedTick, UnknownEntities,
+    Rendered, Request, RequestError, Sky, SkyLook, Stage, StatedSky, StatedTick, UnknownEntities,
     WorldSource, render, water_plane_height,
 };

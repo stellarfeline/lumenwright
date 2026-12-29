@@ -272,6 +272,7 @@ pub fn run(a: &RenderArgs) -> Result<RenderReport> {
         sky_intensity: a.sky_intensity.unwrap_or(1.0),
     };
     let req = Request {
+        stage: Default::default(),
         world: WorldSource::Opened(&world),
         chunks: ChunkRect::around(cam.pos, r),
         jar: &jar_path,

@@ -120,6 +120,7 @@ const H: u32 = 120;
 
 fn request<'a>(world: &'a Path, jar: &'a Path, mode: Mode, cam: Camera) -> Request<'a> {
     Request {
+        stage: Default::default(),
         world: WorldSource::Dir {
             path: world,
             dimension: Dimension::Overworld,

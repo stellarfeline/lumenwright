@@ -10,7 +10,7 @@ use lumenwright::glam::{DVec3, Vec3};
 use lumenwright::render::sky;
 use lumenwright::render::{BackendKind, Mode};
 use lumenwright::scene::camera::Camera;
-use lumenwright::world::Dimension;
+use lumenwright::world::{Dimension, Entity};
 use lumenwright::{
     ChunkRect, EntityPolicy, HqOptions, HqSkyModel, QuickOptions, QuickSkyColours, Rendered,
     Request, RequestError, Sky, SkyLook, StatedSky, StatedTick, WorldSource,
@@ -89,6 +89,7 @@ fn camera() -> Camera {
 fn request<'a>(world: &'a Path, jar: &'a Path, mode: Mode) -> Request<'a> {
     let cam = camera();
     Request {
+        stage: Default::default(),
         world: WorldSource::Dir {
             path: world,
             dimension: Dimension::Overworld,
@@ -475,4 +476,152 @@ fn cpu_pixels_are_identical_across_thread_counts() {
             );
         }
     }
+}
+
+/// A stone floor at y 64 with a bed on it, seen from the south.
+fn stage_floor(dir: &Path) -> PathBuf {
+    let mut w = fixture::FixtureWorld::new();
+    let block = |name: &str, props: &[(&str, &str)]| lumenwright::world::BlockState {
+        name: format!("minecraft:{name}"),
+        properties: props
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect(),
+    };
+    for x in -12..=12 {
+        for z in -12..=12 {
+            w.set(x, 63, z, block("stone", &[]));
+        }
+    }
+    for (z, part) in [(-3, "foot"), (-4, "head")] {
+        w.set(
+            4,
+            64,
+            z,
+            block(
+                "red_bed",
+                &[("facing", "north"), ("part", part), ("occupied", "false")],
+            ),
+        );
+        w.block_entity([4, 64, z], "bed", vec![]);
+    }
+    w.entity("pig", [-4.0, 64.0, -3.0], 0.0, vec![]);
+    let world = dir.join("world");
+    w.write(&world).unwrap();
+    world
+}
+
+fn staged(id: &str, pos: [f64; 3], extra: Vec<(&str, fastnbt::Value)>) -> Entity {
+    let list = |v: &[f64]| fastnbt::Value::List(v.iter().map(|&d| d.into()).collect());
+    let mut c: std::collections::HashMap<String, fastnbt::Value> =
+        extra.into_iter().map(|(k, v)| (k.to_string(), v)).collect();
+    c.insert("id".into(), fastnbt::Value::String(id.into()));
+    c.insert("Pos".into(), list(&pos));
+    Entity::from_nbt(&c.into_iter().collect()).unwrap()
+}
+
+fn stage_request<'a>(world: &'a Path, jar: &'a Path, mode: Mode) -> Request<'a> {
+    let mut req = request(world, jar, mode);
+    req.camera = Camera {
+        pos: DVec3::new(0.0, 66.0, 6.0),
+        yaw: 180.0,
+        pitch: 12.0,
+        fov_y: 60.0,
+    };
+    req.chunks = ChunkRect::around(req.camera.pos, RADIUS);
+    req
+}
+
+/// Pixels that differ between two frames, as (left, middle, right) thirds.
+fn thirds(a: &lumenwright::Rendered, b: &lumenwright::Rendered) -> [usize; 3] {
+    let mut n = [0; 3];
+    for (i, (p, q)) in a.rgba.chunks(4).zip(b.rgba.chunks(4)).enumerate() {
+        if p != q {
+            n[(i % a.width as usize) * 3 / a.width as usize] += 1;
+        }
+    }
+    n
+}
+
+#[test]
+fn a_stage_places_a_body_and_leaves_one_out() {
+    let jar = require_jar!();
+    let dir = tmp("stage");
+    let world = stage_floor(&dir);
+    let plain = lumenwright::render(&stage_request(&world, &jar, Mode::Quick)).unwrap();
+    assert_eq!(plain.block_entity_stats.rendered.get("bed"), Some(&2));
+    assert_eq!(plain.entity_stats.rendered.get("pig"), Some(&1));
+
+    let hidden = |e: &Entity| e.short_id() == "pig";
+    let mut req = stage_request(&world, &jar, Mode::Quick);
+    req.stage.hidden = Some(&hidden);
+    let without = lumenwright::render(&req).unwrap();
+    assert_eq!(without.entity_stats.rendered.get("pig"), None);
+    let [l, m, r] = thirds(&plain, &without);
+    assert!(
+        l > 50 && m == 0 && r == 0,
+        "the pig alone went: {l} {m} {r}"
+    );
+
+    let mut bodies = [staged("minecraft:zombie", [0.0, 64.0, -3.0], vec![])];
+    let mut req = stage_request(&world, &jar, Mode::Quick);
+    req.stage.bodies = &bodies;
+    let stood = lumenwright::render(&req).unwrap();
+    assert_eq!(stood.entities_loaded, plain.entities_loaded + 1);
+    let [l, m, r] = thirds(&plain, &stood);
+    assert!(
+        l == 0 && m > 100 && r == 0,
+        "the zombie alone came: {l} {m} {r}"
+    );
+    // The moment it is caught in moves its pixels and nobody else's.
+    bodies[0].posture.aggressive = true;
+    let mut req = stage_request(&world, &jar, Mode::Quick);
+    req.stage.bodies = &bodies;
+    let raised = lumenwright::render(&req).unwrap();
+    let [l, m, r] = thirds(&stood, &raised);
+    assert!(
+        l == 0 && m > 10 && r == 0,
+        "its arms alone rose: {l} {m} {r}"
+    );
+    // The save was not written.
+    let again = lumenwright::render(&stage_request(&world, &jar, Mode::Quick)).unwrap();
+    assert!(plain.rgba == again.rgba);
+}
+
+/// A displayed lantern is an emitter in HQ mode: at midnight the floor by it is brighter
+/// than by a displayed stone of the same size.
+#[test]
+fn a_displayed_lantern_lights_the_floor_at_night() {
+    let jar = require_jar!();
+    let dir = tmp("displayed-lantern");
+    let world = stage_floor(&dir);
+    let floor = |name: &str| {
+        let state = fastnbt::Value::Compound(
+            [(
+                "Name".to_string(),
+                fastnbt::Value::String(format!("minecraft:{name}")),
+            )]
+            .into(),
+        );
+        let bodies = [staged(
+            "minecraft:block_display",
+            [-0.5, 64.0, 0.0],
+            vec![("block_state", state)],
+        )];
+        let mut req = stage_request(&world, &jar, Mode::Hq);
+        req.stage.bodies = &bodies;
+        req.hq.spp = 64;
+        req.sky = Sky::Vanilla {
+            time: Some(18000),
+            sun_dir: None,
+            hq: HqSkyModel::default(),
+        };
+        let f = lumenwright::render(&req).unwrap();
+        // The bottom rows: floor in front of the block.
+        let hdr = f.hdr.unwrap();
+        let row = f.width as usize * (f.height as usize - 12);
+        hdr[row..].iter().map(|p| p[0] + p[1] + p[2]).sum::<f32>()
+    };
+    let (lit, dark) = (floor("lantern"), floor("stone"));
+    assert!(lit > dark * 2.0, "lantern {lit}, stone {dark}");
 }

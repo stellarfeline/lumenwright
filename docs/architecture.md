@@ -67,6 +67,12 @@ data (the harness, the goggles) are code, each naming its vanilla class. Block d
 paintings, firework rockets (their item) and mannequin or player skins are built in code.
 Anything else is drawn as a box the size of its hitbox.
 
+What a body is doing is its `Posture` (`world/entity.rs`), and `scene/entities/posture.rs`
+turns it into part poses, transcribed from the client's `setupAnim` methods: the arm that
+holds an item, a passenger's seat, a walk, a blow, an item in use, a mannequin's `pose`,
+`hidden_layers` and `main_hand`, the `scale` attribute. Joints set by name come last. Worn
+armour and held items follow the posed parts.
+
 ![entity gallery](renders/entity-gallery.png)
 
 Text displays are drawn in the jar's default font (`assets/minecraft/font/default.json` and
@@ -74,8 +80,8 @@ the bitmap providers it names), placed as the client places them: the `text` com
 its colours, bold, italic and `translate` keys, split into lines no wider than `line_width`,
 `alignment`, the `background` colour or `default_background`, `shadow`, `billboard` and
 `transformation`. A `see_through` display is drawn over whatever stands in front of it. A text
-display is seen from the front only, as in the game. `text_opacity` and `brightness` are not
-read. A character no bitmap provider covers is drawn from the Unifont (see
+display is seen from the front only, as in the game. `brightness` lights it; `text_opacity`
+is not read. A character no bitmap provider covers is drawn from the Unifont (see
 [Textures](textures.md#textures-the-chunky-approach)), cut and spaced as the client's unihex provider cuts
 and spaces it; without a Unifont directory it is left out.
 
@@ -89,7 +95,7 @@ chunk's `block_entities`:
 * signs and hanging signs, with front and back text in the vanilla bitmap font
   (`assets/minecraft/font`), dye colour, glowing text and its outline. A `translate` line
   resolves through the `en_us` language files of the jar and the resource packs;
-* bells, the lectern's book and the enchanting table's book;
+* bells, beds, the lectern's book and the enchanting table's book;
 * chests: single, double, trapped, ender and copper;
 * banners, with their pattern layers composited in their dye colours;
 * decorated pots with their sherds;
@@ -115,7 +121,7 @@ The model's display transform for its context poses it:
   stands take their `Pose` and `ShowArms`.
 
 Worn armour is drawn from the jar's equipment assets (`assets/minecraft/equipment/*.json`)
-on the humanoid armour meshes, dyed leather included. The shield is drawn from data in
+on the humanoid armour meshes, dyed leather included. The shield and the trident are drawn from data in
 [`crates/lumenwright/assets/item_models.json`](../crates/lumenwright/assets/item_models.json),
 with the armour meshes, each citing its 1.21.11 client class. `EntityStats` counts the
 stacks drawn and not drawn by item id (`items_rendered`, `items_skipped`).

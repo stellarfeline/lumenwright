@@ -403,6 +403,19 @@ pub struct QuickSkyColours {
     pub sky_factor: f32,
 }
 
+/// Bodies placed for the picture and bodies of the save left out of it. Nothing is
+/// written to the save. The default changes nothing.
+///
+/// A body is an [`Entity`]: its kind, place and compound as a save would hold them, and
+/// its [`crate::world::Posture`], the moment it is caught in.
+#[derive(Clone, Copy, Default)]
+pub struct Stage<'a> {
+    /// Drawn with the save's entities, under the same [`EntityPolicy`].
+    pub bodies: &'a [Entity],
+    /// Which of the save's entities (and players) are left out; `None` leaves none out.
+    pub hidden: Option<&'a (dyn Fn(&Entity) -> bool + Sync)>,
+}
+
 /// One frame to draw. Every input is explicit.
 #[derive(Clone, Copy)]
 pub struct Request<'a> {
@@ -431,6 +444,8 @@ pub struct Request<'a> {
     pub height: u32,
     /// Which entities and block entities are drawn.
     pub entities: EntityPolicy,
+    /// Bodies placed for this frame, and those left out of it.
+    pub stage: Stage<'a>,
     /// Options used in quick mode; ignored in HQ mode.
     pub quick: QuickOptions,
     /// Options used in HQ mode; ignored in quick mode.
@@ -457,7 +472,7 @@ pub struct Rendered {
     pub timings: Vec<(&'static str, f64)>,
     /// Chunks of the rectangle that exist in the save and were loaded.
     pub chunks_loaded: usize,
-    /// Entities handed to the scene (stored ones plus players).
+    /// Entities handed to the scene: stored ones, players and the stage's bodies.
     pub entities_loaded: usize,
     /// Block entities found in the loaded chunks.
     pub block_entities_loaded: usize,
@@ -594,8 +609,15 @@ pub fn render(req: &Request) -> Result<Rendered> {
                 yaw: p.yaw,
                 pitch: p.pitch,
                 nbt,
+                posture: Default::default(),
             });
         }
+    }
+    if let Some(hidden) = req.stage.hidden {
+        entities.retain(|e| !hidden(e));
+    }
+    if policy.entities {
+        entities.extend_from_slice(req.stage.bodies);
     }
     log::info!(
         "loaded {} chunks, {} entities",

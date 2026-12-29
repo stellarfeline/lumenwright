@@ -186,6 +186,9 @@ pub struct EntityLight {
     /// The least block light the quad is lit at, whatever the cell holds: what a
     /// renderer's `getBlockLightLevel` gives a body that glows (the glow squid's 15).
     pub block_light: u8,
+    /// The sky and block light the quad is drawn at in place of its cell's: a display
+    /// entity's `brightness`.
+    pub fixed: Option<[u8; 2]>,
 }
 
 impl EntityLight {
@@ -196,6 +199,7 @@ impl EntityLight {
             shade: true,
             full_bright: false,
             block_light: 0,
+            fixed: None,
         }
     }
 }
@@ -237,6 +241,9 @@ pub struct Scene {
     pub entity_quads: Vec<Quad>,
     /// How each entity quad is lit in quick mode.
     pub entity_quad_light: Vec<EntityLight>,
+    /// Ranges of `entity_quads` that are one emitter each in HQ mode (a displayed
+    /// lantern), as an emitting block is.
+    pub entity_emitters: Vec<std::ops::Range<usize>>,
     /// Per-kind counts of the entities drawn, drawn as boxes, or skipped.
     pub entity_stats: entities::EntityStats,
     /// Per-kind counts of the block entities drawn or skipped.
@@ -404,6 +411,7 @@ impl Scene {
             biomes,
             entity_quads: Vec::new(),
             entity_quad_light: Vec::new(),
+            entity_emitters: Vec::new(),
             entity_stats: Default::default(),
             block_entity_stats: be_plan.stats.clone(),
             text_quads: Vec::new(),
