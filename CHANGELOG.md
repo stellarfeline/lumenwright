@@ -15,6 +15,8 @@ All notable changes to Lumenwright are recorded here. The format follows
   out of it. `Entity::from_nbt` makes a body from a compound;
   `EntityModels::part_names` lists a kind's parts.
 - Beds, the trident in a hand, and the drowned's outer layer.
+- The clothes of villagers and zombie villagers: type, profession and level badge.
+- Mob and player heads as items: worn, held, framed and dropped.
 - `Request.sky_biome`: a frame takes the sky, light and fog of a stated biome, a data pack's
   included.
 - `HqOptions.clouds` and `HqOptions.fog`: the client's fancy clouds and its environmental fog

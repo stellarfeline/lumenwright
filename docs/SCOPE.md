@@ -87,7 +87,7 @@ and `lumenwright-cli`, the `lumenwright` command, which writes it.
 |----------|-----|--------------|
 | Shulker boxes, the conduit; open chest lids, ringing bells, italic or obfuscated sign text | Not needed yet | Add models to `block_entity_models.json` and a placement in `scene/block_entities.rs` |
 | Player head skins from the network | Renders read the save and local packs only | A skin given as a resource-pack `texture` in the profile is used |
-| Items vanilla draws in Java code other than the shield and the trident (`minecraft:special`: chests, beds, banners, heads, shulker boxes, decorated pots, the conduit, copper golem statues); a filled map's picture; armour trims and the elytra | Each is a Java model or needs data beyond the item (the save's map data) | Models in `item_models.json`, as the shield is; the skull and chest models already exist in `block_entity_models.json` |
+| Items vanilla draws in Java code other than the shield, the trident and heads (`minecraft:special`: chests, beds, banners, shulker boxes, decorated pots, the conduit, copper golem statues); a filled map's picture; armour trims and the elytra | Each is a Java model or needs data beyond the item (the save's map data) | Models in `item_models.json`, as the shield is; the chest models already exist in `block_entity_models.json` |
 | Clouds in quick mode, rain and snow, keyframe mob animations, player skins from the network | Not needed for the core scene | Incremental |
 | Biome blending in quick mode; the End's sky box and the below-horizon dark disc in the quick sky; the 1.21.11 sky-light attributes in the quick lightmap | Cosmetic | Incremental |
 | Denoising (Chunky uses an OIDN plugin) | External dependency | Optional `oidn` feature |

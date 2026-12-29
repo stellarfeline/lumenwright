@@ -879,3 +879,69 @@ fn a_frame_names_what_it_could_not_find() {
     assert_eq!(lacking.missing_textures, ["nowhere:skin"]);
     assert_eq!(lacking.missing_models, ["nowhere:block"]);
 }
+
+/// A villager's clothes are its type's and its profession's, and a worn head covers the
+/// body's own: each changes the picture, and the head is counted as drawn.
+#[test]
+fn a_villager_is_dressed_and_a_worn_head_is_drawn() {
+    use fastnbt::Value;
+    let jar = require_jar!();
+    let world = stage_floor(&tmp("dressed"));
+    let of = |pairs: Vec<(&str, Value)>| {
+        Value::Compound(pairs.into_iter().map(|(k, v)| (k.into(), v)).collect())
+    };
+    let text = |s: &str| Value::String(s.into());
+    let draw = |id: &str, extra: Vec<(&str, Value)>| {
+        let bodies = [staged(id, [0.0, 64.0, 1.0], extra)];
+        let mut req = stage_request(&world, &jar, Mode::Quick);
+        req.stage.bodies = &bodies;
+        lumenwright::render(&req).unwrap()
+    };
+    let changed = |a: &lumenwright::Rendered, b: &lumenwright::Rendered| {
+        a.rgba
+            .chunks(4)
+            .zip(b.rgba.chunks(4))
+            .filter(|(a, b)| a != b)
+            .count()
+    };
+    for id in ["minecraft:villager", "minecraft:zombie_villager"] {
+        let trade = |p: &str, level: i32| {
+            draw(
+                id,
+                vec![(
+                    "VillagerData",
+                    of(vec![
+                        ("type", text("minecraft:plains")),
+                        ("profession", text(p)),
+                        ("level", Value::Int(level)),
+                    ]),
+                )],
+            )
+        };
+        let none = trade("minecraft:none", 1);
+        let smith = trade("minecraft:weaponsmith", 1);
+        assert!(changed(&none, &smith) > 20, "{id}: a trade shows");
+        let master = trade("minecraft:weaponsmith", 5);
+        assert!(changed(&smith, &master) > 0, "{id}: the badge shows");
+        assert_eq!(smith.missing_textures, Vec::<String>::new());
+    }
+    let bare = draw("minecraft:zombie", vec![]);
+    let head = |item: &str| {
+        draw(
+            "minecraft:zombie",
+            vec![(
+                "equipment",
+                of(vec![(
+                    "head",
+                    of(vec![("id", text(item)), ("count", Value::Int(1))]),
+                )]),
+            )],
+        )
+    };
+    for item in ["player_head", "creeper_head", "skeleton_skull"] {
+        let worn = head(&format!("minecraft:{item}"));
+        assert!(changed(&bare, &worn) > 20, "{item}");
+        assert_eq!(worn.entity_stats.items_rendered.get(item), Some(&1));
+        assert_eq!(worn.entity_stats.items_skipped.get(item), None);
+    }
+}

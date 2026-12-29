@@ -3987,6 +3987,13 @@
      ],
      "children": []
     }
+   ],
+   "layers": [
+    {
+     "source": "VillagerProfessionLayer",
+     "kind": "villager",
+     "texture": "entity/villager"
+    }
    ]
   },
   "minecraft:iron_golem": {
@@ -11777,6 +11784,13 @@
       }
      ],
      "children": []
+    }
+   ],
+   "layers": [
+    {
+     "source": "VillagerProfessionLayer",
+     "kind": "villager",
+     "texture": "entity/zombie_villager"
     }
    ]
   },

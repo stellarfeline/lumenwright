@@ -11,6 +11,7 @@ use std::rc::Rc;
 
 use glam::{Mat4, Vec3};
 
+use super::block_entities::HeadItem;
 use super::entities::{EntityModels, ModelDef, PartPose, part_quads, rest_pose, transform_quad};
 use super::{Quad, Scene};
 use crate::assets::ResourceStore;
@@ -61,6 +62,14 @@ pub enum Piece {
     Special {
         /// The bundled model's name.
         kind: String,
+        /// The base model whose `display` transforms pose it.
+        base: Rc<BakedItem>,
+    },
+    /// A mob's or player's head (`HeadSpecialRenderer`, `PlayerHeadSpecialRenderer`),
+    /// drawn as the placed head is.
+    Head {
+        /// Which head, and its texture.
+        head: HeadItem,
         /// The base model whose `display` transforms pose it.
         base: Rc<BakedItem>,
     },
@@ -411,6 +420,14 @@ impl<'a> ItemBakery<'a> {
                         None => out.undrawn.push(format!("no model {base}")),
                     }
                 }
+                ItemLayer::Special { kind, base }
+                    if matches!(kind.as_str(), "minecraft:head" | "minecraft:player_head") =>
+                {
+                    match (HeadItem::of(stack, self.store), self.model(&base)) {
+                        (Some(head), Some(base)) => out.pieces.push(Piece::Head { head, base }),
+                        _ => out.undrawn.push(format!("special model {kind}")),
+                    }
+                }
                 ItemLayer::Special { kind, .. } => {
                     out.undrawn.push(format!("special model {kind}"));
                 }
@@ -432,6 +449,9 @@ impl<'a> ItemBakery<'a> {
                     if let Some(def) = self.special_model(kind) {
                         ab.add(&def.texture);
                     }
+                }
+                Piece::Head { head, .. } => {
+                    ab.add(&head.texture);
                 }
             }
         }
@@ -480,6 +500,7 @@ impl<'a> ItemBakery<'a> {
                         part_quads(part, &t, &sprite, def.texture_size, &rest_pose, out);
                     }
                 }
+                Piece::Head { head, base } => head.emit(scene, &(*m * base.transform(ctx)), out),
             }
         }
     }

@@ -7,11 +7,11 @@
 See [docs/SCOPE.md §3](SCOPE.md). The main gaps:
 * Shulker boxes and the conduit are not drawn. Chests are drawn closed and bells at
   rest; sign text is drawn without italic, underline or obfuscation.
-* Items that vanilla draws in Java code are not drawn, the shield and the trident excepted: chests, beds,
-  banners, heads, shulker boxes, decorated pots, the conduit and copper golem statues. They
+* Items that vanilla draws in Java code are not drawn, the shield, the trident and heads excepted: chests, beds,
+  banners, shulker boxes, decorated pots, the conduit and copper golem statues. They
   are counted in `items_skipped`. A filled map in a frame shows the map item, not its
   picture; armour trims and the elytra are not drawn.
-* Entity layers drawn: the sheep's fleece and dyed undercoat, the eyes of spiders, cave
+* Entity layers drawn: a villager's clothes and badge, the sheep's fleece and dyed undercoat, the eyes of spiders, cave
   spiders and endermen, the warden's bioluminescence, the happy ghast's harness and the
   camel's saddle, the drowned's outer layer. Not drawn: other second-texture layers (the
   stray's and bogged's outer layers, the phantom's eyes, horse and llama equipment, the wither's

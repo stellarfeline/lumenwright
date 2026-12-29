@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, HashMap};
 use glam::{Mat4, Quat, Vec3};
 use serde::Deserialize;
 
+use super::block_entities::HeadItem;
 use super::items::{ItemBakery, Prepared, bounds, rendered_amount};
 use super::{Alpha, EntityLight, Quad, Scene};
 use crate::assets::atlas::{AtlasBuilder, WHITE_TEXTURE};
@@ -175,6 +176,10 @@ pub enum LayerKind {
     /// `RenderLayer.coloredCutoutModelCopyLayerRender` with no colour: a second skin worn
     /// over the body in its own texture (`DrownedOuterLayer`).
     Overlay,
+    /// `VillagerProfessionLayer`: the clothes of a villager's `VillagerData`, its type's,
+    /// then its profession's and its level's badge. `texture` is the folder of the kind's
+    /// clothes (`entity/villager`).
+    Villager,
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -1072,13 +1077,31 @@ pub fn build_entity_quads(
                             drew = true;
                         }
                         Carried::Item(stack, ctx) if ctx == DisplayContext::Head => {
-                            // CustomHeadLayer.translateToHead, on the posed head.
                             let Some((head, sc)) = posed("head") else {
                                 continue;
                             };
+                            // CustomHeadLayer.Transforms: a villager's head sits higher.
+                            let (lift, skull_lift) = if id == "zombie_villager" {
+                                (-0.117_187_5, -0.074_218_75)
+                            } else {
+                                (0.0, 0.0)
+                            };
+                            // A worn head goes over the body's own, a little larger.
+                            if let Some(skull) = HeadItem::of(&stack, store) {
+                                let m = root
+                                    * part_matrix(&head, sc)
+                                    * Mat4::from_translation(Vec3::new(0.0, skull_lift, 0.0))
+                                    * Mat4::from_scale(Vec3::new(1.1875, -1.1875, -1.1875))
+                                    * Mat4::from_translation(Vec3::new(-0.5, 0.0, -0.5));
+                                skull.emit(scene, &m, &mut quads);
+                                bump(&mut stats.items_rendered, short(&stack.id));
+                                drew = true;
+                                continue;
+                            }
+                            // CustomHeadLayer.translateToHead, on the posed head.
                             let m = root
                                 * part_matrix(&head, sc)
-                                * Mat4::from_translation(Vec3::new(0.0, -0.25, 0.0))
+                                * Mat4::from_translation(Vec3::new(0.0, -0.25 + lift, 0.0))
                                 * Mat4::from_rotation_y(std::f32::consts::PI)
                                 * Mat4::from_scale(Vec3::new(0.625, -0.625, -0.625));
                             drew |= draw_item(
@@ -1827,6 +1850,48 @@ const DYES: [&str; 16] = [
     "black",
 ];
 
+/// What a villager wears (`VillagerProfessionLayer`), innermost first: its type's
+/// clothes, then, on an adult with a profession, the profession's and its level's badge.
+fn villager_clothes(dir: &str, e: &Entity) -> Vec<String> {
+    let field = |k: &str, d: &str| -> (String, String) {
+        let v = nbt::get_str(&e.nbt, &format!("VillagerData.{k}")).unwrap_or(d);
+        let (ns, path) = crate::assets::source::split_loc(v);
+        (ns.to_string(), path.to_string())
+    };
+    let (ns, ty) = field("type", "plains");
+    let mut out = vec![format!("{ns}:{dir}/type/{ty}")];
+    let (ns, trade) = field("profession", "none");
+    if trade != "none" && !is_baby(e) {
+        out.push(format!("{ns}:{dir}/profession/{trade}"));
+        if trade != "nitwit" {
+            let level = e.num_field("VillagerData.level").unwrap_or(1.0) as usize;
+            let badge = ["stone", "iron", "gold", "emerald", "diamond"][level.clamp(1, 5) - 1];
+            out.push(format!("minecraft:{dir}/profession_level/{badge}"));
+        }
+    }
+    out
+}
+
+/// Whether the clothes of a villager's type are drawn without their head, because the
+/// profession brings a hat: the `hat` of each texture's `villager` metadata.
+fn villager_hides_type_head(clothes: &[String], store: &ResourceStore) -> bool {
+    let hat = |loc: &str| -> String {
+        store
+            .resolve("textures", loc, "png.mcmeta")
+            .and_then(|b| serde_json::from_slice::<serde_json::Value>(b).ok())
+            .and_then(|v| v.pointer("/villager/hat")?.as_str().map(String::from))
+            .unwrap_or_else(|| "none".into())
+    };
+    let Some(trade) = clothes.get(1) else {
+        return false;
+    };
+    match hat(trade).as_str() {
+        "none" => false,
+        "partial" => hat(&clothes[0]) == "full",
+        _ => true,
+    }
+}
+
 /// What one layer draws for an entity: each texture with its tint, and whether it is
 /// drawn at full brightness.
 fn layer_draws(layer: &LayerDef, e: &Entity, store: &ResourceStore) -> Vec<(String, u32, bool)> {
@@ -1845,6 +1910,10 @@ fn layer_draws(layer: &LayerDef, e: &Entity, store: &ResourceStore) -> Vec<(Stri
             }
             vec![(norm_loc(&layer.texture), color, false)]
         }
+        LayerKind::Villager => villager_clothes(&layer.texture, e)
+            .into_iter()
+            .map(|t| (t, 0xFFFFFF, false))
+            .collect(),
         LayerKind::Overlay => vec![(norm_loc(&layer.texture), 0xFFFFFF, false)],
         LayerKind::Eyes | LayerKind::Emissive => vec![(norm_loc(&layer.texture), 0xFFFFFF, true)],
         LayerKind::Equipment => {
@@ -1880,12 +1949,20 @@ fn draw_layers(
 ) {
     let mut drawn = 0;
     for layer in &def.layers {
-        for (tex, tint, bright) in layer_draws(layer, e, store) {
+        let draws = layer_draws(layer, e, store);
+        let headless = layer.kind == LayerKind::Villager && {
+            let clothes: Vec<String> = draws.iter().map(|d| d.0.clone()).collect();
+            villager_hides_type_head(&clothes, store)
+        };
+        for (i, (tex, tint, bright)) in draws.into_iter().enumerate() {
             drawn += 1;
             let sprite = scene.atlas.sprite(&tex);
             let size = layer.texture_size.unwrap_or(def.texture_size);
             let before = out.len();
             for part in layer.parts.as_ref().unwrap_or(&def.parts) {
+                if headless && i == 0 && part.name == "head" {
+                    continue;
+                }
                 let mut p = part.clone();
                 grow(&mut p, drawn as f32 * 0.01);
                 part_quads(&p, root, &sprite, size, pose, out);
@@ -1940,6 +2017,60 @@ mod tests {
         assert_eq!(light_at(eyes(feet, 1.8)).pos, [0, 5, 0]);
         // Standing on open floor, the eyes are in the upper cell of the two.
         assert_eq!(light_at(eyes(Vec3::new(0.5, 4.0, 0.5), 1.8)).pos, [0, 5, 0]);
+    }
+
+    #[test]
+    fn a_villagers_hat_hides_the_head_of_its_type() {
+        let data = |ty: &str, trade: &str, level: i32| {
+            let s = |v: &str| fastnbt::Value::String(v.into());
+            fastnbt::Value::Compound(
+                [
+                    ("type".to_string(), s(ty)),
+                    ("profession".to_string(), s(trade)),
+                    ("level".to_string(), fastnbt::Value::Int(level)),
+                ]
+                .into(),
+            )
+        };
+        let wears = |ty: &str, trade: &str, level: i32| {
+            let e = entity(
+                "villager",
+                0.0,
+                vec![("VillagerData", data(ty, trade, level))],
+            );
+            villager_clothes("entity/villager", &e)
+        };
+        let at = |s: &str| format!("minecraft:entity/villager/{s}");
+        assert_eq!(wears("plains", "none", 3), [at("type/plains")]);
+        assert_eq!(
+            wears("snow", "nitwit", 3),
+            [at("type/snow"), at("profession/nitwit")]
+        );
+        assert_eq!(
+            wears("snow", "farmer", 9),
+            [
+                at("type/snow"),
+                at("profession/farmer"),
+                at("profession_level/diamond")
+            ]
+        );
+        let mut store = ResourceStore::default();
+        for (name, hat) in [
+            ("type/snow", "full"),
+            ("profession/farmer", "full"),
+            ("profession/butcher", "partial"),
+        ] {
+            store.insert(
+                &format!("assets/minecraft/textures/entity/villager/{name}.png.mcmeta"),
+                format!(r#"{{"villager":{{"hat":"{hat}"}}}}"#).into_bytes(),
+            );
+        }
+        let hides = |ty: &str, trade: &str| villager_hides_type_head(&wears(ty, trade, 1), &store);
+        assert!(hides("plains", "farmer"));
+        assert!(hides("snow", "butcher"));
+        assert!(!hides("plains", "butcher"));
+        assert!(!hides("snow", "mason"));
+        assert!(!hides("snow", "none"));
     }
 
     fn entity(id: &str, yaw: f32, nbt: Vec<(&str, fastnbt::Value)>) -> Entity {

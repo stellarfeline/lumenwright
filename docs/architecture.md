@@ -120,7 +120,8 @@ The model's display transform for its context poses it:
 * item frame and glow item frame contents (`fixed`), turned by `ItemRotation`;
 * item displays, in their `item_display` context, `transformation` and `billboard`;
 * items in the hands (`thirdperson_righthand`, `thirdperson_lefthand`) and non-armour items
-  on the head (`head`) of armour stands, mannequins, players and humanoid mobs. Armour
+  on the head (`head`) of armour stands, mannequins, players and humanoid mobs; a mob's or
+  player's head is worn over the body's own, as `CustomHeadLayer` draws it. Armour
   stands take their `Pose` and `ShowArms`.
 
 Worn armour is drawn from the jar's equipment assets (`assets/minecraft/equipment/*.json`)
