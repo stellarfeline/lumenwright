@@ -154,6 +154,13 @@ const FOG_AZIMUTHS: usize = 720;
 /// The fog's distance is read at this many points across a pixel, each way.
 const FOG_SAMPLES: u32 = 2;
 
+/// `under` (linear RGB) behind an amount `f` of fog: mixed in display values, as the
+/// client's `apply_fog` mixes. Mixed in linear light, a little fog hides a dark scene.
+fn fogged(under: Vec3, fog: Vec3, f: f32) -> Vec3 {
+    let display = |c: Vec3| c.max(Vec3::ZERO).powf(1.0 / GAMMA);
+    display(under).lerp(display(fog), f).powf(GAMMA)
+}
+
 /// The client's environmental fog over a traced frame: `linear_fog_value` of
 /// `visual/fog_start_distance` and `visual/fog_end_distance` over the distance of the first
 /// surface each pixel sees. The client fades to one colour; here a pixel fades to the sky's
@@ -206,8 +213,8 @@ pub fn lay_fog(
         if f > 0.0 {
             let turn = mid.z.atan2(mid.x).rem_euclid(std::f32::consts::TAU);
             let i = (turn / std::f32::consts::TAU * FOG_AZIMUTHS as f32) as usize;
-            let c = Vec3::from_array(*px).lerp(colours[i.min(FOG_AZIMUTHS - 1)], f);
-            *px = c.to_array();
+            let colour = colours[i.min(FOG_AZIMUTHS - 1)];
+            *px = fogged(Vec3::from_array(*px), colour, f).to_array();
         }
     });
 }
@@ -215,6 +222,18 @@ pub fn lay_fog(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fog_mixes_as_the_display_shows_it() {
+        let shown = |c: Vec3| c.powf(1.0 / GAMMA);
+        let (dark, fog) = (Vec3::splat(0.004), Vec3::new(0.5, 0.1, 0.1));
+        for f in [0.0, 0.2, 0.5, 1.0] {
+            let want = shown(dark).lerp(shown(fog), f);
+            assert!((shown(fogged(dark, fog, f)) - want).length() < 1e-4, "{f}");
+        }
+        // A fifth of the way into this fog the frame shows a fifth of its step in red.
+        assert!(shown(fogged(dark, fog, 0.2)).x < 0.25);
+    }
 
     /// One filled cell at (2, 0) of an 8 × 8 texture, 10 blocks above the eye.
     fn one_cloud() -> Clouds {
